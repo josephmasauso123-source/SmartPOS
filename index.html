@@ -4,335 +4,1316 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#101827">
 
-    <title>SmartPOS | Retail Management System</title>
+    <meta name="theme-color" content="#0b1220">
+    <meta name="description" content="SmartPOS business management platform by Nexora Digital.">
 
-    <!-- Connect CSS -->
-    <link rel="stylesheet" href="style.css">
+    <title>SmartPOS | Nexora Digital</title>
+
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            background: #0b1220;
+            color: #eef4ff;
+            font-family: Arial, sans-serif;
+        }
+
+        header {
+            background: #111d30;
+            padding: 16px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            border-bottom: 1px solid #26364c;
+        }
+
+        .brand {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+
+        .brand-name {
+            color: #39d9b0;
+            font-size: 13px;
+            font-weight: bold;
+            letter-spacing: 3px;
+        }
+
+        .brand-product {
+            color: #ffffff;
+            font-size: 23px;
+            font-weight: bold;
+        }
+
+        main {
+            max-width: 1100px;
+            margin: auto;
+            padding: 18px;
+        }
+
+        .card {
+            background: #142238;
+            border: 1px solid #263b55;
+            border-radius: 12px;
+            padding: 18px;
+            margin: 14px 0;
+        }
+
+        input,
+        select {
+            width: 100%;
+            padding: 13px;
+            margin: 8px 0 14px;
+            background: #0b1728;
+            border: 1px solid #344b65;
+            border-radius: 7px;
+            color: white;
+            font-size: 15px;
+        }
+
+        button {
+            background: #16b995;
+            color: #061b19;
+            border: 0;
+            padding: 12px 16px;
+            border-radius: 7px;
+            font-weight: bold;
+            cursor: pointer;
+            margin: 4px;
+        }
+
+        button.secondary {
+            background: #30445d;
+            color: white;
+        }
+
+        nav {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+            margin: 15px 0;
+        }
+
+        h1, h2, h3 {
+            color: #f2f7ff;
+        }
+
+        small {
+            color: #a8b8cc;
+        }
+
+        label {
+            display: block;
+            color: #c5d2e2;
+        }
+
+        .product-card {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            background: #1d314b;
+            color: white;
+            width: 100%;
+            max-width: 220px;
+            text-align: left;
+        }
+
+        #productList,
+        #productListSale {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .cart-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 5px;
+            padding: 10px 0;
+            border-bottom: 1px solid #30445d;
+            flex-wrap: wrap;
+        }
+
+        #appMessage {
+            padding: 10px;
+            min-height: 24px;
+        }
+
+        .receipt {
+            background: white;
+            color: #111;
+            padding: 20px;
+            max-width: 360px;
+            margin: 15px auto;
+        }
+
+        .receipt h2 {
+            color: #111;
+        }
+      
+        .receipt h3{ 
+            color:#111
+        }
+        .hidden {
+            display: none !important;
+        }
+
+        .nexora-footer {
+            text-align: center;
+            padding: 20px;
+            color: #91a4bc;
+            font-size: 12px;
+        }
+
+        .nexora-footer strong {
+            color: #39d9b0;
+        }
+
+        @media (max-width: 600px) {
+            main {
+                padding: 10px;
+            }
+
+            header {
+                padding: 14px;
+            }
+
+            .cart-row {
+                align-items: flex-start;
+            }
+
+            nav button {
+                flex: 1 1 40%;
+            }
+        }
+      #receiptArea {
+    color: #111111;
+    background: #ffffff;
+}
+
+#receiptArea strong,
+#receiptArea b {
+    color: #000000;
+    font-weight: 800;
+}
+
+#receiptArea .receipt-total,
+#receiptArea .grand-total {
+    color: #000000;
+    font-size: 22px;
+    font-weight: 900;
+        }
+
+        @media print {
+            body * {
+                visibility: hidden;
+            }
+
+            #receiptArea,
+            #receiptArea * {
+                visibility: visible;
+            }
+
+            #receiptArea {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+                background: white;
+            }
+
+            .receipt button {
+                display: none;
+            }
+        }
+      .receipt .receipt-grand-total {
+    color: #000000 !important;
+    font-size: 26px !important;
+    font-weight: 900 !important;
+    opacity: 1 !important;
+    text-shadow: none !important;
+    background: #ffffff;
+    padding: 10px 0;
+    border-top: 2px solid #000000;
+    border-bottom: 2px solid #000000;
+        }
+    /* SMARTPOS THEME COLOURS */
+
+body[data-theme="ocean"] {
+    --bg: #071b2b;
+    --panel: #10334a;
+    --card: #16445e;
+    --border: #28718b;
+    --accent: #27c4df;
+    --accent-text: #06232d;
+}
+
+body[data-theme="emerald"] {
+    --bg: #09251c;
+    --panel: #103c2d;
+    --card: #18543d;
+    --border: #287c59;
+    --accent: #35d399;
+    --accent-text: #08271c;
+}
+
+body[data-theme="sunset"] {
+    --bg: #2b1720;
+    --panel: #45232b;
+    --card: #603039;
+    --border: #914b4b;
+    --accent: #ff9b54;
+    --accent-text: #35170a;
+}
+
+body[data-theme="midnight"] {
+    --bg: #090912;
+    --panel: #171729;
+    --card: #22223b;
+    --border: #41416a;
+    --accent: #a78bfa;
+    --accent-text: #170d32;
+}
+
+body[data-theme] {
+    background: var(--bg);
+    color: #eef4ff;
+}
+
+body[data-theme] header {
+    background: var(--panel);
+    border-color: var(--border);
+}
+
+body[data-theme] .card,
+body[data-theme] .product-card {
+    background: var(--card);
+    border-color: var(--border);
+}
+
+body[data-theme] input,
+body[data-theme] select,
+body[data-theme] textarea {
+    background: var(--panel);
+    border-color: var(--border);
+    color: white;
+}
+
+body[data-theme] button:not(.secondary) {
+    background: var(--accent);
+    color: var(--accent-text);
+}
+
+body[data-theme] h1,
+body[data-theme] h2,
+body[data-theme] h3 {
+    color: #f2f7ff;
+}
+
+body[data-theme] .brand-name,
+body[data-theme] .nexora-footer strong {
+    color: var(--accent);
+      }
+    </style>
 </head>
 
 <body>
 
-    <header class="topbar">
+    <!-- LOGIN SCREEN -->
+
+    <div id="loginScreen" class="card" style="max-width:450px;margin:70px auto;padding:28px;">
+
         <div class="brand">
-            <div class="brand-icon">S</div>
-            <div>
-                <h2>SmartPOS</h2>
-                <small>Retail Management System</small>
-            </div>
+            <span class="brand-name">NEXORA DIGITAL</span>
+            <span class="brand-product">SmartPOS</span>
         </div>
 
-        <span class="system-status">
-            <span class="status-dot"></span>
-            System Ready
-        </span>
-    </header>
+        <h1>Welcome Back</h1>
 
-    <main class="container">
+        <p>Secure business management and point of sale.</p>
 
-        <section class="welcome">
-            <p class="eyebrow">WELCOME TO SMARTPOS</p>
+        
+<form id="loginForm">
 
-            <h1>Manage your store smarter.</h1>
+    <label>Email</label>
+    <input
+        id="email"
+        type="email"
+        required
+        placeholder="Your email"
+        autocomplete="username"
+    >
 
-            <p>
-                Sales, payments, inventory and employees
-                in one central management system.
-            </p>
-        </section>
+    <label>Password</label>
+    <input
+        id="password"
+        type="password"
+        required
+        placeholder="Your password"
+        autocomplete="current-password"
+    >
 
-        <section class="login-card">
+    <button type="submit" style="width:100%;">
+        Sign In
+    </button>
 
-            <div class="login-heading">
-                <h2>System Login</h2>
-                <p>Choose your account type to continue.</p>
-            </div>
+    <hr>
 
-            <div class="account-options">
+    <label>Offline PIN</label>
+    <input
+        id="offlinePin"
+        type="password"
+        inputmode="numeric"
+        pattern="[0-9]{6}"
+        maxlength="6"
+        placeholder="Enter your 6-digit PIN"
+        autocomplete="off"
+    >
 
-                <button type="button"
-                    class="account-btn "
-                    onclick="selectRole('worker', this)">
-
-                    <span>👤</span>
-                    <strong>Worker Login</strong>
-
-                </button>
-
-                <button type="button"
-                    class="account-btn active"
-                    onclick="selectRole('admin', this)">
-
-                    <span>🛡️</span>
-                    <strong>Admin Login</strong>
-
-                </button>
-
-            </div>
-
-            <form id="loginForm">
-
-                <label for="email">Email Address</label>
-
-<input
-    type="email"
-    id="email"
-    placeholder="Enter your email address"
-    autocomplete="username"
-    required
+    <button
+    id="offlineLoginButton"
+    type="button"
+    style="width:100%;"
+    onclick="alert('BUTTON TAP DETECTED')"
 >
+    Login Offline
+    </button>
 
-                <label for="password">Password</label>
+</form>
 
-                <input
-                    type="password"
-                    id="password"
-                    placeholder="Enter your password"
-                    autocomplete="current-password"
-                    required
-                  
-                >
-  <p style="text-align:right;">
-    <a href="#" id="forgotPasswordLink">
-        Forgot Password?
-    </a>
-</p>
-                <button type="submit" class="login-submit">
-                    Sign In →
-                </button>
-
-                <p id="loginMessage" class="message"></p>
-
-            </form>
-
-            <div class="security-note">
-                🔒 Secure employee and administrator access
-            </div>
-
-        </section>
-
-      
-
-<!-- SMARTPOS ADMIN DASHBOARD -->
-<section id="dashboard" class="admin-dashboard" style="display:none;">
-
-    <!-- SIDEBAR -->
-    <aside class="dashboard-sidebar">
-
-        <div class="sidebar-brand">
-            <h2>Smart<span>POS</span></h2>
-            <small>RETAIL MANAGEMENT</small>
-        </div>
-
-        <div class="sidebar-label">MAIN MENU</div>
-
-        <nav class="dashboard-nav">
-
-            <button class="nav-item active" data-view="overview">
-                <span>▦</span> Overview
-            </button>
-
-            <button class="nav-item" data-view="products">
-                <span>▣</span> Products
-            </button>
-
-            <button class="nav-item" data-view="inventory">
-                <span>▤</span> Inventory
-            </button>
-
-            <button class="nav-item" data-view="employees">
-                <span>♙</span> Employees
-            </button>
-
-            <button class="nav-item" data-view="transactions">
-                <span>⇄</span> Transactions
-            </button>
-
-            <button class="nav-item" data-view="payments">
-                <span>◈</span> Payments
-            </button>
-
-            <button class="nav-item" data-view="reports">
-                <span>▥</span> Reports
-            </button>
-
-            <button class="nav-item" data-view="refunds">
-                <span>↩</span> Refunds
-            </button>
-
-            <div class="sidebar-label">SYSTEM</div>
-
-            <button class="nav-item" data-view="settings">
-                <span>⚙</span> Settings
-            </button>
-
-        </nav>
-
-        <div class="sidebar-bottom">
-            <p>SmartPOS v1.0</p>
-            <small>Professional Retail System</small>
-        </div>
-
-    </aside>
-
-    <!-- MAIN CONTENT -->
-    <div class="dashboard-main">
-
-        <header class="dashboard-header">
-
-            <div>
-                <p class="dashboard-eyebrow">ADMINISTRATION</p>
-                <h1 id="dashboardTitle">Admin Dashboard</h1>
-                <p id="dashboardWelcome">Welcome!</p>
-            </div>
-
-            <div class="admin-profile">
-                <div class="admin-avatar">A</div>
-                <div>
-                    <strong>Administrator</strong>
-                    <small>System Admin</small>
-                </div>
-            </div>
-
-        </header>
-
-        <!-- OVERVIEW -->
-        <div class="dashboard-content" id="overviewView">
-
-            <div class="page-heading">
-                <div>
-                    <h2>Business Overview</h2>
-                    <p>Monitor your store's performance.</p>
-                </div>
-
-                <button class="primary-action" data-view="transactions">
-                    View Transactions
-                </button>
-            </div>
-
-            <!-- STATISTICS -->
-            <div class="stats-grid">
-
-                <div class="stat-card">
-                    <div class="stat-icon">💰</div>
-                    <p>Total Revenue Today</p>
-                    <h2 id="todayRevenue">K0.00</h2>
-                    <small>Today's sales revenue</small>
-                </div>
-
-                <div class="stat-card">
-                    <div class="stat-icon">🛒</div>
-                    <p>Today's Sales</p>
-                    <h2 id="todaySales">0</h2>
-                    <small>Completed transactions</small>
-                </div>
-
-                <div class="stat-card">
-                    <div class="stat-icon">📦</div>
-                    <p>Total Products</p>
-                    <h2 id="totalProducts">0</h2>
-                    <small>Registered products</small>
-                </div>
-
-                <div class="stat-card">
-                    <div class="stat-icon">👥</div>
-                    <p>Employees</p>
-                    <h2 id="totalEmployees">0</h2>
-                    <small>Registered workers</small>
-                </div>
-
-            </div>
-
-            <!-- DASHBOARD PANELS -->
-            <div class="dashboard-panels">
-
-                <div class="dashboard-panel">
-                    <div class="panel-heading">
-                        <h3>Recent Transactions</h3>
-                        <button data-view="transactions">View All</button>
-                    </div>
-
-                    <div class="empty-state">
-                        <span>🧾</span>
-                        <p>No transactions recorded yet.</p>
-                    </div>
-                </div>
-
-                <div class="dashboard-panel">
-                    <div class="panel-heading">
-                        <h3>Inventory Alerts</h3>
-                        <button data-view="inventory">View Stock</button>
-                    </div>
-
-                    <div class="empty-state">
-                        <span>📦</span>
-                        <p>No inventory information available yet.</p>
-                    </div>
-                </div>
-
-            </div>
-
-            <div class="dashboard-panel quick-actions">
-                <h3>Quick Actions</h3>
-
-                <div class="quick-action-grid">
-                    <button data-view="products">＋ Add Product</button>
-                    <button data-view="employees">＋ Add Employee</button>
-                    <button data-view="inventory">📦 Manage Stock</button>
-                    <button data-view="reports">📊 View Reports</button>
-                </div>
-            </div>
-
-        </div>
-
-        <!-- OTHER DASHBOARD PAGES -->
-        <div id="managementView" class="dashboard-content" style="display:none;">
-
-            <div class="page-heading">
-                <div>
-                    <h2 id="managementTitle">Management</h2>
-                    <p id="managementDescription">Manage your store.</p>
-                </div>
-            </div>
-
-            <div class="dashboard-panel">
-                <div class="empty-state">
-                    <span>⚙️</span>
-                    <p id="managementMessage">
-                        This section is being prepared.
-                    </p>
-                </div>
-            </div>
-
-        </div>
-
-        <footer class="dashboard-footer">
-            SmartPOS © 2026 | All Rights Reserved
-        </footer>
+        <p class="nexora-footer">
+            Powered by <strong>Nexora Digital</strong>
+        </p>
 
     </div>
 
-    <button type="button" id="logoutButton" class="logout-button">
+
+  <div style="margin-top:20px;">
+    <button
+        type="button"
+        id="showRegistrationButton"
+        style="width:100%;"
+    >
+        Create Business Account
+    </button>
+</div>
+
+<form id="businessRegistrationForm" style="display:none;margin-top:20px;">
+
+    <h2>Register Your Business</h2>
+    <p>Start your 7-day free SmartPOS trial.</p>
+
+    <label>Business Name</label>
+    <input
+        id="regStoreName"
+        type="text"
+        required
+        placeholder="Enter business name"
+    >
+
+    <label>Business Type</label>
+    <select id="regBusinessType" required>
+        <option value="general_retail">General Retail</option>
+        <option value="supermarket">Supermarket</option>
+        <option value="grocery">Grocery</option>
+        <option value="pharmacy">Pharmacy</option>
+        <option value="clothing">Clothing</option>
+        <option value="electronics">Electronics</option>
+        <option value="restaurant">Restaurant</option>
+        <option value="other">Other</option>
+    </select>
+
+    <label>Owner's Full Name</label>
+    <input
+        id="regFullName"
+        type="text"
+        required
+        placeholder="Your full name"
+    >
+
+    <label>Username</label>
+    <input
+        id="regUsername"
+        type="text"
+        required
+        placeholder="Choose a username"
+    >
+
+    <label>Phone Number</label>
+    <input
+        id="regPhone"
+        type="tel"
+        placeholder="Your phone number"
+    >
+
+    <label>Email Address</label>
+    <input
+        id="regEmail"
+        type="email"
+        required
+        placeholder="Your email"
+    >
+
+    <label>Password</label>
+    <input
+        id="regPassword"
+        type="password"
+        required
+        minlength="8"
+        placeholder="Create a password"
+    >
+
+    <label>Currency</label>
+    <select id="regCurrency" required>
+        <option value="ZMW" selected>ZMW - Zambian Kwacha</option>
+        <option value="USD">USD - US Dollar</option>
+    </select>
+
+    <button
+        type="submit"
+        id="registerBusinessButton"
+        style="width:100%;"
+    >
+        Create Account
+    </button>
+
+    <button
+        type="button"
+        id="backToLoginButton"
+        style="width:100%;margin-top:10px;"
+    >
+        Back to Login
+    </button>
+
+</form>
+
+<div id="registrationMessage"></div>
+
+    <!-- MAIN APPLICATION -->
+
+    <div id="dashboard" style="display:none;">
+
+        
+<header>
+
+    <div class="brand">
+        <span class="brand-name">NEXORA DIGITAL</span>
+        <span class="brand-product">SmartPOS</span>
+    </div>
+
+    <span id="connectionStatus" style="font-size:13px; color:orange;">
+        Checking connection...
+    </span>
+
+    <button class="secondary" onclick="logout()">
         Sign Out
     </button>
 
+</header>
+
+
+
+        <main>
+
+            <h2>
+                Welcome, <span id="welcomeName">User</span>
+            </h2>
+          
+
+<section id="offlinePinSetup">
+
+    <h3>Offline Access</h3>
+
+    <p>Set a six-digit PIN for accessing SmartPOS without internet.</p>
+
+    <label>Create Offline PIN</label>
+    <input
+        id="newOfflinePin"
+        type="password"
+        inputmode="numeric"
+        maxlength="6"
+        pattern="[0-9]{6}"
+        placeholder="Enter 6-digit PIN"
+        autocomplete="new-password"
+    >
+
+    <label>Confirm Offline PIN</label>
+    <input
+        id="confirmOfflinePin"
+        type="password"
+        inputmode="numeric"
+        maxlength="6"
+        pattern="[0-9]{6}"
+        placeholder="Confirm 6-digit PIN"
+        autocomplete="new-password"
+    >
+
+    <button
+        id="saveOfflinePinButton"
+        type="button"
+    >
+        Save Offline PIN
+    </button>
+
 </section>
-<!-- END SMARTPOS ADMIN DASHBOARD -->
 
-<footer>
-            <p>SmartPOS © 2026</p>
-            <small>Professional Retail Management</small>
-</footer>
-      
-    </main>
 
-    <!-- Load Supabase first -->
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+            <!-- NAVIGATION -->
 
-    <!-- Load SmartPOS JavaScript second -->
+            <nav>
+
+                <button data-roles="admin,manager,cashier,worker"
+                    onclick="showPage('overview')">
+                    Overview
+                </button>
+
+                <button data-roles="admin,manager"
+                    onclick="showPage('products')">
+                    Products
+                </button>
+
+                <button data-roles="admin,manager"
+                    onclick="showPage('inventory')">
+                    Inventory
+                </button>
+
+                <button data-roles="admin,manager,cashier"
+                    onclick="showPage('sales')">
+                    New Sale
+                </button>
+
+                <button data-roles="admin,manager,cashier"
+                    onclick="showPage('history')">
+                    Sales History
+                </button>
+
+                <button data-roles="admin,manager"
+                    onclick="showPage('refunds')">
+                    Refunds
+                </button>
+
+                <button data-roles="admin,manager"
+                    onclick="showPage('payments')">
+                    Payments
+                </button>
+
+                <button data-roles="admin,manager,cashier"
+                    onclick="showPage('customers')">
+                    Customers
+                </button>
+              
+                <button data-roles="admin,manager"
+                    onclick="showPage('reports')">
+                    Reports
+                </button>
+
+                <button data-roles="admin,manager"
+                    onclick="showPage('lowstock')">
+                    Low Stock
+                </button>
+
+                <button data-roles="admin"
+                    onclick="showPage('employees')">
+                    Employees
+                </button>
+
+                <button data-roles="admin"
+                     onclick="showPage('settings')">
+                     Settings
+                </button>
+
+                <button data-roles="admin,manager,cashier,worker"
+                     onclick="toggleThemeSelector()">
+                  🎨 Themes
+                </button>
+            </nav>
+           <div id="themeSelector" class="card" style="display:none;">
+    <h3>🎨 Choose Your SmartPOS Theme</h3>
+    <p>Select your preferred appearance.</p>
+
+    <button type="button" onclick="selectTheme('main')">
+        Main
+    </button>
+
+    <button type="button" onclick="selectTheme('ocean')">
+        🌊 Ocean
+    </button>
+
+    <button type="button" onclick="selectTheme('emerald')">
+        🌿 Emerald
+    </button>
+
+    <button type="button" onclick="selectTheme('sunset')">
+        🌅 Sunset
+    </button>
+
+    <button type="button" onclick="selectTheme('midnight')">
+        🌙 Midnight
+    </button>
+
+    <p id="themeMessage">Current theme: Main</p>
+           </div>
+
+            <div id="appMessage"></div>
+
+
+            <!-- OVERVIEW -->
+
+            <section data-page="overview" class="card">
+
+                <h2>Store Overview</h2>
+
+                <p>Welcome to your SmartPOS management dashboard.</p>
+
+                <button onclick="showPage('products')">
+                    Manage Products
+                </button>
+
+                <button onclick="showPage('inventory')">
+                    Manage Inventory
+                </button>
+
+                <button onclick="showPage('sales')">
+                    Start Sale
+                </button>
+
+                <button onclick="showPage('payments')">
+                    Payments
+                </button>
+
+            </section>
+
+
+            <!-- PRODUCTS -->
+
+            <section data-page="products" class="card" style="display:none;">
+
+                <h2>Products</h2>
+
+                <form id="productForm" onsubmit="createProduct(event)">
+
+                    <label>Product Name</label>
+                    <input id="productName" required placeholder="e.g. Coca-Cola">
+
+                    <label>SKU</label>
+                    <input id="productSku" required placeholder="e.g. DRK001">
+
+                    <label>Selling Price (ZMW)</label>
+                    <input id="productPrice" type="number" min="0" step="0.01" required>
+                    <label>Product Tax Category</label>
+           <select id="productTaxCategory" required>
+                    <option value="standard">Standard-rated</option>
+                    <option value="zero_rated">Zero-rated</option>
+                    <option value="exempt">Exempt</option>
+           </select>
+                    <button type="submit">Create Product</button>
+
+                </form>
+
+                <h3>Product Catalogue</h3>
+
+                <div id="productList"></div>
+                <h3>Inactive Products</h3>
+                <div id="inactiveProductList"></div>
+                <div id="editProductArea" style="display:none;">
+
+                <hr>
+
+                 <h3>Edit Product</h3>
+
+    <input type="hidden" id="editProductId">
+
+    <label>Product Name</label>
+    <input id="editProductName" required>
+
+    <label>SKU</label>
+    <input id="editProductSku" required>
+
+    <label>Selling Price (ZMW)</label>
+    <input
+        id="editProductPrice"
+        type="number"
+        min="0"
+        step="0.01"
+        required
+    >
+
+    <label>Product Tax Category</label>
+    <select id="editProductTaxCategory">
+        <option value="standard">Standard-rated</option>
+        <option value="zero_rated">Zero-rated</option>
+        <option value="exempt">Exempt</option>
+    </select>
+
+    <button type="button" onclick="saveProductChanges()">
+        Save Changes
+    </button>
+
+    <button type="button" onclick="cancelProductEdit()">
+        Cancel
+    </button>
+
+    <div id="editProductMessage"></div>
+
+</div>
+
+            </section>
+
+
+            <!-- INVENTORY -->
+
+            <section data-page="inventory" class="card" style="display:none;">
+
+                <h2>Inventory</h2>
+
+                <form id="stockForm" onsubmit="receiveStock(event)">
+
+                    <label>Select Product</label>
+
+                    <select id="stockProduct" required>
+                        <option value="">Select product</option>
+                    </select>
+
+                    <label>Quantity Received</label>
+
+                    <input
+                        id="stockQuantity"
+                        type="number"
+                        min="0.001"
+                        step="0.001"
+                        required
+                    >
+
+                    <button type="submit">Receive Stock</button>
+
+                </form>
+
+                <h3>Current Stock</h3>
+
+                <div id="inventoryList"></div>
+
+            </section>
+
+
+            <!-- SALES -->
+
+            <section data-page="sales" class="card" style="display:none;">
+
+                <h2>New Sale</h2>
+
+                <p>Select products to add them to the cart.</p>
+
+                <div id="productListSale"></div>
+
+                <h3>Cart</h3>
+
+                <div id="cartItems"></div>
+
+                
+<div class="cart-summary">
+    <p>
+        Subtotal:
+        <strong id="cartSubtotal">K0.00</strong>
+    </p>
+
+    <p>
+        Discount:
+        <strong id="cartDiscount">K0.00</strong>
+    </p>
+
+    <p>
+        VAT:
+        <strong id="cartTax">K0.00</strong>
+    </p>
+
+    <h2>
+        Total:
+        <span id="cartTotal">K0.00</span>
+    </h2>
+</div>
+
+
+                <form id="checkoutForm" onsubmit="completeCashSale(event)">
+
+                    
+<label>Customer (Optional)</label>
+
+<select id="checkoutCustomer">
+    <option value="">Walk-in Customer</option>
+</select>
+                  <div id="checkoutTpinFields">
+
+    <label>Business TPIN (Optional)</label>
+
+    <input
+        id="checkoutCustomerTpin"
+        type="password"
+        inputmode="numeric"
+        maxlength="10"
+        pattern="[0-9]{10}"
+        placeholder="Enter 10-digit TPIN"
+        autocomplete="off"
+    >
+
+    <small>
+        Leave blank for customers without a TPIN.
+    </small>
+
+</div>
+
+
+                    <label>Payment Method</label>
+
+                    <select
+                        id="checkoutPaymentMethod"
+                        onchange="updateCheckoutPaymentFields()"
+                        required
+                    >
+                        <option value="cash">Cash</option>
+                        <option value="airtel_money">Airtel Money</option>
+                        <option value="mtn_money">MTN MoMo</option>
+                        <option value="zamtel_money">Zamtel Kwacha</option>
+                        <option value="visa">Visa</option>
+                        <option value="mastercard">Mastercard</option>
+                        <option value="bank_transfer">Bank Transfer</option>
+                        <option value="bank_terminal">Bank Terminal</option>
+                        <option value="qr_code">QR Code</option>
+                        <option value="other">Other</option>
+                    </select>
+
+                    <div id="cashPaymentFields">
+
+                        <label>Cash Received (ZMW)</label>
+
+                        <input
+                            id="cashReceived"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            required
+                        >
+
+                    </div>
+
+                    <div id="electronicPaymentFields" style="display:none;">
+
+                        <label>Transaction Reference</label>
+
+                        <input
+                            id="checkoutPaymentReference"
+                            type="text"
+                            placeholder="Enter transaction reference"
+                        >
+
+                    </div>
+
+                    <button type="submit">Complete Sale</button>
+
+                </form>
+
+                <div id="receiptArea" style="display:none;"></div>
+
+            </section>
+
+
+            <!-- SALES HISTORY -->
+
+            <section data-page="history" class="card" style="display:none;">
+
+                <h2>Sales History</h2>
+
+                <button onclick="loadSalesHistory()">
+                    Refresh Sales
+                </button>
+
+                <div id="salesHistory"></div>
+
+            </section>
+
+
+            <!-- REFUNDS -->
+
+            <section data-page="refunds" class="card" style="display:none;">
+
+                <h2>Refund Management</h2>
+
+                <div class="card">
+
+                    <h3>Request a Refund</h3>
+
+                    <label>Receipt Number</label>
+
+                    <input
+                        id="refundReceipt"
+                        placeholder="Enter receipt number"
+                    >
+
+                    <button onclick="findRefundSale()">
+                        Find Sale
+                    </button>
+
+                    <div id="refundSaleDetails"></div>
+
+                </div>
+
+                <div class="card">
+
+                    <h3>Refund Requests</h3>
+
+                    <button onclick="loadRefunds()">
+                        Refresh Refunds
+                    </button>
+
+                    <div id="refundsList">
+                        <p>Refund requests will appear here.</p>
+                    </div>
+
+                </div>
+
+            </section>
+
+
+            <!-- PAYMENTS -->
+
+            <section data-page="payments" class="card" style="display:none;">
+
+                <h2>Payments Management</h2>
+
+                <div class="card">
+
+                    <h3>Record a Payment</h3>
+
+                    <label>Receipt Number</label>
+
+                    <input
+                        id="paymentReceipt"
+                        placeholder="Enter receipt number"
+                    >
+
+                    <label>Payment Method</label>
+
+                    <select id="paymentMethod">
+
+                        <option value="cash">Cash</option>
+                        <option value="airtel_money">Airtel Money</option>
+                        <option value="mtn_money">MTN MoMo</option>
+                        <option value="zamtel_money">Zamtel Kwacha</option>
+                        <option value="visa">Visa</option>
+                        <option value="mastercard">Mastercard</option>
+                        <option value="bank_transfer">Bank Transfer</option>
+                        <option value="bank_terminal">Bank Terminal</option>
+                        <option value="qr_code">QR Code</option>
+                        <option value="other">Other</option>
+
+                    </select>
+
+                    <label>Amount (K)</label>
+
+                    <input
+                        id="paymentAmount"
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        placeholder="Enter amount"
+                    >
+
+                    <label>Transaction Reference</label>
+
+                    <input
+                        id="paymentReference"
+                        placeholder="Optional for cash payments"
+                    >
+
+                    <button onclick="recordPayment()">
+                        Record Payment
+                    </button>
+
+                </div>
+
+                <div class="card">
+
+                    <h3>Payment History</h3>
+
+                    <button onclick="loadPayments()">
+                        Refresh Payments
+                    </button>
+
+                    <div id="paymentsList">
+                        <p>Payment records will appear here.</p>
+                    </div>
+
+                </div>
+
+            </section>
+
+            
+<section data-page="customers" class="card" style="display:none;">
+
+    <h2>Customer Management</h2>
+
+    <div class="card">
+
+        <h3>Register New Customer</h3>
+
+        <label>Customer Full Name</label>
+        <input
+            id="newCustomerName"
+            type="text"
+            placeholder="Enter full name"
+        >
+
+        <label>Phone Number</label>
+        <input
+            id="newCustomerPhone"
+            type="tel"
+            placeholder="Enter phone number"
+        >
+
+        <label>Email Address</label>
+        <input
+            id="newCustomerEmail"
+            type="email"
+            placeholder="Enter email address"
+        >
+
+        <label>Business Name (Optional)</label>
+        <input
+            id="newCustomerBusiness"
+            type="text"
+            placeholder="Enter business name"
+        >
+
+        <label>TPIN (Optional)</label>
+        <input
+            id="newCustomerTpin"
+            type="text"
+            placeholder="Enter customer TPIN"
+        >
+
+        <label>Address</label>
+        <input
+            id="newCustomerAddress"
+            type="text"
+            placeholder="Enter customer address"
+        >
+
+        <button onclick="createCustomer()">
+            Save Customer
+        </button>
+
+        <div id="customerMessage"></div>
+
+    </div>
+
+    <div class="card">
+
+        <h3>Registered Customers</h3>
+
+        <input
+            id="customerSearch"
+            type="search"
+            placeholder="Search by name or phone..."
+            oninput="filterCustomers()"
+        >
+
+        <button onclick="loadCustomers()">
+            Refresh Customers
+        </button>
+
+        <div id="customersList">
+            <p>Customer records will appear here.</p>
+        </div>
+
+    </div>
+
+</section>
+
+
+            <!-- REPORTS -->
+
+            <section data-page="reports" class="card" style="display:none;">
+
+                <h2>Daily Sales Report</h2>
+
+                <p>Today's business performance.</p>
+
+                <button onclick="loadDailyReport()">
+                    Refresh Report
+                </button>
+
+                <div id="dailyReport"></div>
+
+            </section>
+
+
+            <!-- LOW STOCK -->
+
+            <section data-page="lowstock" class="card" style="display:none;">
+
+                <h2>Inventory Alerts</h2>
+
+                <p>Products that need restocking.</p>
+
+                <button onclick="loadLowStock()">
+                    Refresh Alerts
+                </button>
+
+                <div id="lowStockList"></div>
+
+            </section>
+
+
+            <!-- EMPLOYEES -->
+
+            <section
+                id="employees"
+                data-page="employees"
+                class="card"
+                style="display:none;"
+            >
+
+                <h2>Employee Management</h2>
+
+                <p>Manage your store employees and their roles.</p>
+
+                <form id="employeeForm">
+
+                    <label>Employee Email Address</label>
+
+<input
+    id="employeeEmail"
+    type="email"
+    required
+    placeholder="employee@example.com"
+>
+
+<label>Temporary Password</label>
+
+<input
+    id="employeePassword"
+    type="password"
+    required
+    minlength="8"
+    placeholder="At least 8 characters"
+>
+
+                    <label>Full Name</label>
+
+                    <input
+                        id="employeeFullName"
+                        type="text"
+                        required
+                        placeholder="Employee full name"
+                    >
+
+                    <label>Username</label>
+
+                    <input
+                        id="employeeUsername"
+                        type="text"
+                        required
+                        placeholder="Unique username"
+                    >
+
+                    <label>Role</label>
+
+                    <select id="employeeRole" required>
+
+                        <option value="">Choose role</option>
+                        <option value="manager">Manager</option>
+                        <option value="cashier">Cashier</option>
+                        <option value="worker">Worker</option>
+
+                    </select>
+
+                    <label>Branch</label>
+
+                    <select id="employeeBranchId" required>
+
+                        <option value="">Loading branches...</option>
+
+                    </select>
+
+                    <button type="submit">Add Employee</button>
+
+                </form>
+
+                <div id="employeeMessage"></div>
+
+                <h3>Registered Employees</h3>
+
+                <div id="employeeList"></div>
+
+            </section>
+
+            <!-- SETTINGS -->
+<section data-page="settings" class="card" style="display:none;">
+
+    <h2>Business Settings</h2>
+
+    <h3>Tax & VAT Configuration</h3>
+
+    <label>Is your business VAT registered?</label>
+    <select id="vatRegistered">
+        <option value="false">No</option>
+        <option value="true">Yes</option>
+    </select>
+
+    <label>Product pricing mode</label>
+    <select id="vatPricingMode">
+        <option value="exclusive">VAT Exclusive</option>
+        <option value="inclusive">VAT Inclusive</option>
+    </select>
+
+    <label>Standard VAT Rate (%)</label>
+    <input
+        id="standardVatRate"
+        type="number"
+        min="0"
+        max="100"
+        step="0.01"
+        value="16"
+    >
+
+    <p>
+        Product tax categories are configured individually:
+        Standard-rated, Zero-rated and Exempt.
+    </p>
+
+    <button type="button" id="saveVatSettingsButton">
+        Save VAT Settings
+    </button>
+
+    <div id="vatSettingsMessage"></div>
+
+</section>
+
+          
+            <footer class="nexora-footer">
+                SmartPOS is a product of <strong>Nexora Digital</strong>.
+                <br>
+                Intelligent Business Management.
+            </footer>
+
+        </main>
+
+    </div>
+
+
+    <!-- APPLICATION JAVASCRIPT -->
+
     <script src="app.js"></script>
 
 </body>
 </html>
+
 
