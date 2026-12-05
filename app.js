@@ -4581,14 +4581,29 @@ if (employeeForm) {
 
             await loadEmployees();
             await loadBranches();
+          } catch (error) {
+    console.error("Employee creation error:", error);
 
-        } catch (error) {
-            console.error("Employee creation error:", error);
-            message(
-                error.message || "Unable to create employee.",
-                true
-            );
-        } finally {
+    let errorMessage = error.message;
+
+    if (error.context) {
+        try {
+            const details = await error.context.json();
+            errorMessage =
+                details.error ||
+                details.message ||
+                errorMessage;
+        } catch (ignored) {
+            console.log("Could not read server error details.");
+        }
+    }
+
+    message(
+        errorMessage || "Unable to create employee.",
+        true
+    );
+        }
+finally {
             submitButton.disabled = false;
             submitButton.textContent = "Add Employee";
         }
