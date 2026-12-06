@@ -4593,9 +4593,35 @@ if (employeeForm) {
                 details.error ||
                 details.message ||
                 errorMessage;
-        } catch (ignored) {
-            console.log("Could not read server error details.");
+         
+        } catch (error) {
+            console.error("Employee creation error:", error);
+
+            let errorMessage = error.message || "Unable to create employee.";
+
+            if (error.context) {
+                try {
+                    const response = error.context.clone();
+                    const rawDetails = await response.text();
+
+                    try {
+                        const details = JSON.parse(rawDetails);
+                        errorMessage =
+                            details.error ||
+                            details.message ||
+                            rawDetails ||
+                            errorMessage;
+                    } catch (ignored) {
+                        if (rawDetails) errorMessage = rawDetails;
+                    }
+                } catch (ignored) {
+                    console.log("Could not read server error details.");
+                }
+            }
+
+            message(errorMessage, true);
         }
+
     }
 
     message(
