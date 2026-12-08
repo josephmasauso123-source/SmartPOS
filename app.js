@@ -70,16 +70,15 @@ let lastReceipt = null;
 let currentBranch = null;
 let currentRegister = null;
 let isOfflineSession = false;
+let subscriptionAccessLocked = false;
 let offlineSyncInProgress = false;
 
 /* ---------- SMARTPOS OFFLINE STORAGE ---------- */
 
 const SMARTPOS_DB_NAME = "SmartPOS_Offline";
-const SMARTPOS_DB_VERSION = 6;
+const SMARTPOS_DB_VERSION = 8;
 
 let smartposOfflineDB = null;
-
-
 
 
 function openSmartPOSOfflineDB() {
@@ -132,6 +131,14 @@ function openSmartPOSOfflineDB() {
                     { keyPath: "id" }
                 );
             }
+
+            // Store the latest validated subscription information.
+            if (!database.objectStoreNames.contains("offline_subscriptions")) {
+                database.createObjectStore(
+                    "offline_subscriptions",
+                    { keyPath: "store_id" }
+                );
+            }
         };
 
         request.onsuccess = function () {
@@ -150,7 +157,6 @@ function openSmartPOSOfflineDB() {
         };
     });
 }
-
 
 
 /* ---------- OFFLINE SALE QUEUE ---------- */
@@ -223,6 +229,8 @@ async function updateOfflineSale(transactionId, updates) {
 
 
 
+
+    
 async function ensureSmartPOSDevice() {
     if (!profile) {
         throw new Error("User profile is unavailable.");
@@ -231,15 +239,17 @@ async function ensureSmartPOSDevice() {
     const prefix =
         `smartpos_device_${profile.store_id}_${profile.branch_id}_`;
 
-    // First look for credentials already saved on this terminal.
-    for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
+    // OFFLINE: preserve existing offline credential lookup.
+    if (!navigator.onLine) {
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
 
-        if (key && key.startsWith(prefix)) {
-            const savedCredentials = localStorage.getItem(key);
+            if (!key || !key.startsWith(prefix)) continue;
 
-            if (savedCredentials) {
-                const credentials = JSON.parse(savedCredentials);
+            try {
+                const credentials = JSON.parse(
+                    localStorage.getItem(key)
+                );
 
                 if (
                     credentials.device_id &&
@@ -248,17 +258,17 @@ async function ensureSmartPOSDevice() {
                 ) {
                     return credentials;
                 }
+            } catch (error) {
+                console.warn("Invalid saved device record.");
             }
         }
-    }
 
-    // No saved credentials. Registration requires internet.
-    if (!navigator.onLine) {
         throw new Error(
-            "This terminal has not been initialized. Connect to the internet and ask an administrator to initialize it."
+            "This terminal has not been initialized for offline use."
         );
     }
 
+    // ONLINE: identify the current register.
     const { data: registerId, error: registerError } =
         await db.rpc("smartpos_get_my_register");
 
@@ -269,46 +279,71 @@ async function ensureSmartPOSDevice() {
     }
 
     const storageKey = prefix + registerId;
+    console.log("SMARTPOS SAVED DEVICE INVENTORY:");
 
-    if (profile.role !== "admin") {
-        throw new Error(
-            "An administrator must initialize this terminal first."
-        );
-    }
+for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
 
-    const { data, error } = await db.rpc(
-        "smartpos_register_device",
-        {
-            p_register_id: registerId,
-            p_device_name: "SmartPOS Web Terminal",
-            p_device_type: "web"
+    if (key && key.startsWith(prefix)) {
+        try {
+            const item = JSON.parse(localStorage.getItem(key));
+
+            console.log({
+                device_id: item.device_id,
+                register_id: item.register_id
+            });
+        } catch (error) {
+            console.log("Invalid saved record:", key);
         }
-    );
+    }
+}
+    const savedCredentials = localStorage.getItem(storageKey);
 
-    if (error) throw error;
+    // Verify saved credentials against Supabase.
+    if (savedCredentials) {
+        try {
+            const credentials = JSON.parse(savedCredentials);
 
-    if (
-        !data ||
-        !data.success ||
-        !data.device_id ||
-        !data.device_token
-    ) {
-        throw new Error("Device registration failed.");
+            if (
+                credentials.device_id &&
+                credentials.device_token &&
+                credentials.register_id === registerId
+            ) {
+                const { data: valid, error: validationError } =
+                    await db.rpc(
+                        "smartpos_validate_device_credentials",
+                        {
+                            p_device_id: credentials.device_id,
+                            p_device_token: credentials.device_token
+                        }
+                    );
+
+                if (validationError) throw validationError;
+
+                if (valid === true) {
+                    return credentials;
+                }
+
+                console.warn(
+                    "Saved device is inactive or invalid."
+                );
+            }
+        } catch (error) {
+            console.warn(
+                "Saved device validation failed:",
+                error.message
+            );
+        }
     }
 
-    const credentials = {
-        device_id: data.device_id,
-        device_token: data.device_token,
-        register_id: registerId
-    };
-
-    localStorage.setItem(
-        storageKey,
-        JSON.stringify(credentials)
+    // Find an existing active device for this register.
+    // This does not create another device.
+    throw new Error(
+        "The saved terminal credentials are invalid or inactive. An administrator must initialize this terminal using an available active device."
     );
-
-    return credentials;
 }
+
+
 
 /* ---------- GENERAL HELPERS ---------- */
 
@@ -393,59 +428,57 @@ async function login(event) {
 
         if (error) throw error;
 
-        
-currentUser = data.user;
-isOfflineSession = false;
+        currentUser = data.user;
+        isOfflineSession = false;
 
-// Check whether this account already has a business profile.
-const { data: existingProfile, error: profileCheckError } = await db
-    .from("profiles")
-    .select("id")
-    .eq("id", currentUser.id)
-    .maybeSingle();
+        // Check whether this account already has a business profile.
+        const { data: existingProfile, error: profileCheckError } = await db
+            .from("profiles")
+            .select("id")
+            .eq("id", currentUser.id)
+            .maybeSingle();
 
-if (profileCheckError) {
-    throw profileCheckError;
-}
+        if (profileCheckError) {
+            throw profileCheckError;
+        }
 
-// New business owners have registration details in their metadata.
-if (!existingProfile) {
-    const registration =
-        currentUser.user_metadata?.smartpos_registration;
+        // New business owners have registration details in their metadata.
+        if (!existingProfile) {
+            const registration =
+                currentUser.user_metadata?.smartpos_registration;
 
-    if (!registration) {
-        throw new Error(
-            "No SmartPOS business profile found. Please contact your administrator."
-        );
-    }
+            if (!registration) {
+                throw new Error(
+                    "No SmartPOS business profile found. Please contact your administrator."
+                );
+            }
 
-    const { data: registrationResult, error: registrationError } =
-        await db.rpc("smartpos_register_new_business", {
-            p_store_name: registration.store_name,
-            p_username: registration.username,
-            p_full_name: registration.full_name,
-            p_business_type: registration.business_type,
-            p_currency: registration.currency,
-            p_phone: registration.phone || null
-        });
+            const { data: registrationResult, error: registrationError } =
+                await db.rpc("smartpos_register_new_business", {
+                    p_store_name: registration.store_name,
+                    p_username: registration.username,
+                    p_full_name: registration.full_name,
+                    p_business_type: registration.business_type,
+                    p_currency: registration.currency,
+                    p_phone: registration.phone || null
+                });
 
-    if (registrationError) {
-        throw registrationError;
-    }
+            if (registrationError) {
+                throw registrationError;
+            }
 
-    if (!registrationResult?.success) {
-        throw new Error("Business registration could not be completed.");
-    }
+            if (!registrationResult?.success) {
+                throw new Error("Business registration could not be completed.");
+            }
 
-    console.log(
-        "New SmartPOS business registered:",
-        registrationResult
-    );
-}
+            console.log(
+                "New SmartPOS business registered:",
+                registrationResult
+            );
+        }
 
-// Load the newly created or existing profile.
-await loadProfile();
-
+        // Load the newly created or existing profile.
+        await loadProfile();
 
         if (!profile || profile.active === false) {
             await db.auth.signOut();
@@ -456,7 +489,100 @@ await loadProfile();
                 "Your account is inactive or your profile could not be loaded."
             );
         }
-       localStorage.removeItem("smartpos_local_logout");
+
+        // CHECK SUBSCRIPTION BEFORE OPENING THE POS.
+        let subscriptionAccess;
+
+        try {
+            const { data: accessData, error: accessError } = await db.rpc(
+                "smartpos_check_subscription_access"
+            );
+
+            if (accessError) throw accessError;
+
+            subscriptionAccess = accessData;
+
+            if (!subscriptionAccess ||
+                !subscriptionAccess.store_id) {
+                throw new Error("Subscription could not be verified.");
+            }
+
+            await saveOfflineSubscription(subscriptionAccess);
+
+        } catch (subscriptionError) {
+            console.error(
+                "Subscription verification error:",
+                subscriptionError
+            );
+
+            subscriptionAccess =
+                await getOfflineSubscriptionAccess(profile.store_id);
+        }
+
+        if (!subscriptionAccess ||
+            subscriptionAccess.access_allowed !== true) {
+            subscriptionAccessLocked = true;
+          
+            const loginScreen = $("loginScreen");
+            const dashboard = $("dashboard");
+
+            if (loginScreen) loginScreen.style.display = "none";
+            if (dashboard) dashboard.style.display = "block";
+
+            if (profile.role === "admin") {
+    showPage("subscriptions");
+
+    if (
+        subscriptionAccess?.status === "expired" ||
+        subscriptionAccess?.access_allowed === false
+    ) {
+        setTimeout(() => {
+            showExpiredSubscriptionPopup();
+        }, 500);
+    }
+
+} else {
+    showLoginScreen();
+            }
+
+            message(
+                subscriptionAccess?.reason ||
+                "Subscription access could not be verified.",
+                true
+            );
+
+            return;
+        }
+       
+        // Refresh the signed offline entitlement after
+        // successful online subscription verification.
+        if (
+            navigator.onLine &&
+            !isOfflineSession &&
+            ["admin", "manager"].includes(profile.role)
+        ) {
+            try {
+                await issueOfflineEntitlement();
+
+                console.log(
+                    "Offline entitlement refreshed during login."
+                );
+
+            } catch (entitlementError) {
+                console.error(
+                    "Offline entitlement issuance failed:",
+                    entitlementError
+                );
+
+                message(
+                    "Online access is available, but offline entitlement could not be refreshed: " +
+                    entitlementError.message,
+                    true
+                );
+            }
+        }
+
+        localStorage.removeItem("smartpos_local_logout");
 
         const loginScreen = $("loginScreen");
         const dashboard = $("dashboard");
@@ -464,18 +590,30 @@ await loadProfile();
         if (loginScreen) loginScreen.style.display = "none";
         if (dashboard) dashboard.style.display = "block";
 
+        subscriptionAccessLocked = false;
         message("Welcome to SmartPOS.");
 
         await loadProducts();
         await loadCheckoutCustomers();
 
-// Upload any pending offline sales after session restoration.
-if (navigator.onLine) {
-    await syncOfflineSales();
+        // Upload pending offline sales after login.
+        if (navigator.onLine) {
+            await syncOfflineSales();
+        }
+
+        if (typeof showPage === "function") {
+    showPage("pos");
 }
 
-if (typeof showPage === "function") {
-    showPage("pos");
+// Check subscription warnings after successful login.
+if (
+    profile.role === "admin" &&
+    navigator.onLine &&
+    typeof checkSubscriptionWarning === "function"
+) {
+    setTimeout(() => {
+        checkSubscriptionWarning();
+    }, 1000);
 }
 
     } catch (error) {
@@ -487,6 +625,7 @@ if (typeof showPage === "function") {
     }
 }
 
+        
 /* ---------- USER PROFILE ---------- */
 
 /*
@@ -521,6 +660,8 @@ async function loadProfile() {
             // Save the latest authorized profile locally.
             await saveOfflineProfile(profile);
 
+            await updateNexoraAdminButton();
+          
             return profile;
 
         } catch (error) {
@@ -556,17 +697,16 @@ async function loadProfile() {
     return profile;
 }
 
-
-
 /* ---------- SESSION RESTORATION ---------- */
 
 async function restoreSession() {
     try {
-                // Respect a previous local logout.
+        // Respect a previous local logout.
         if (localStorage.getItem("smartpos_local_logout") === "true") {
             showLoginScreen();
             return;
         }
+
         const { data, error } = await db.auth.getSession();
 
         if (error) throw error;
@@ -579,14 +719,16 @@ async function restoreSession() {
         }
 
         currentUser = session.user;
-        isOfflineSession = false;
-        
-        await loadProfile();
-        // Restore this employee's saved theme.
-      const savedTheme =
-       localStorage.getItem(getThemeStorageKey()) || "main";
+        isOfflineSession = !navigator.onLine;
 
-       selectTheme(savedTheme);
+        await loadProfile();
+
+        // Restore this employee's saved theme.
+        const savedTheme =
+            localStorage.getItem(getThemeStorageKey()) || "main";
+
+        selectTheme(savedTheme);
+
         if (!profile || profile.active === false) {
             await db.auth.signOut();
             currentUser = null;
@@ -594,32 +736,117 @@ async function restoreSession() {
             showLoginScreen();
             return;
         }
+
+        // CHECK SUBSCRIPTION ACCESS BEFORE OPENING THE POS.
+        let subscriptionAccess;
+
+        if (navigator.onLine) {
+            try {
+                const result = await db.rpc(
+                    "smartpos_check_subscription_access"
+                );
+
+                if (result.error) throw result.error;
+
+                subscriptionAccess = result.data;
+
+                if (!subscriptionAccess ||
+                    !subscriptionAccess.store_id) {
+                    throw new Error("Subscription could not be verified.");
+                }
+
+                await saveOfflineSubscription(subscriptionAccess);
+
+            } catch (onlineError) {
+                console.error(
+                    "Online subscription check failed:",
+                    onlineError
+                );
+
+                // Use saved grace-period access if the server
+                // temporarily cannot be reached.
+                subscriptionAccess =
+                    await getOfflineSubscriptionAccess(profile.store_id);
+            }
+
+        } else {
+            subscriptionAccess =
+                await getOfflineSubscriptionAccess(profile.store_id);
+        }
+
+        // Stop access to the POS if subscription access is denied.
+        if (!subscriptionAccess ||
+            subscriptionAccess.access_allowed !== true) {
+
+            const loginScreen = $("loginScreen");
+            const dashboard = $("dashboard");
+
+            if (loginScreen) loginScreen.style.display = "none";
+            if (dashboard) dashboard.style.display = "block";
+
+            if (profile.role === "admin") {
+                showPage("subscriptions");
+            } else {
+                showLoginScreen();
+            }
+
+            message(
+                subscriptionAccess?.reason ||
+                "Subscription access could not be verified.",
+                true
+            );
+
+            return;
+        }
+
         // Initialize this terminal when online.
-// Existing saved credentials can also be used offline.
-try {
-    const device = await ensureSmartPOSDevice();
+        try {
+            const device = await ensureSmartPOSDevice();
 
-    console.log(
-        "SmartPOS device ready:",
-        device.device_id
-    );
+            console.log(
+                "SmartPOS device ready:",
+                device.device_id
+            );
 
-} catch (error) {
-    console.error(
-        "Device initialization error:",
-        error.message
-    );
+    if (
+        navigator.onLine &&
+        !isOfflineSession &&
+        ["admin", "manager"].includes(profile.role)
+    ) {
+        try {
+            await issueOfflineEntitlement();
 
-    if (navigator.onLine) {
-        message(
-            "Device registration failed: " + error.message,
-            true
-        );
+            console.log(
+                "Offline entitlement refreshed during session restoration."
+            );
+
+        } catch (entitlementError) {
+            console.error(
+                "Offline entitlement issuance failed:",
+                entitlementError
+            );
+
+            message(
+                "Online access is available, but offline entitlement could not be refreshed: " +
+                entitlementError.message,
+                true
+            );
+        }
     }
-}
+          
+        } catch (error) {
+            console.error(
+                "Device initialization error:",
+                error.message
+            );
 
-
-    
+            if (navigator.onLine) {
+                message(
+                    "Device registration failed: " + error.message,
+                    true
+                );
+            }
+        }
 
         const loginScreen = $("loginScreen");
         const dashboard = $("dashboard");
@@ -627,33 +854,29 @@ try {
         if (loginScreen) loginScreen.style.display = "none";
         if (dashboard) dashboard.style.display = "block";
 
-await loadProducts();
+        await loadProducts();
 
-// Automatically upload pending offline sales
-// after the employee's online session is restored.
-if (navigator.onLine && !isOfflineSession) {
-    await syncOfflineSales();
-}
+        // Automatically upload pending offline sales
+        // after the employee's online session is restored.
+        if (navigator.onLine && !isOfflineSession) {
+            await syncOfflineSales();
+        }
 
-if (typeof showPage === "function") {
-    showPage("sales");
-}
+        if (typeof showPage === "function") {
+            showPage("sales");
+        }
+
     } catch (error) {
         console.error("Session restoration error:", error);
 
         showLoginScreen();
-        message("Could not restore your session. Please sign in again.", true);
+
+        message(
+            "Could not restore your session. Please sign in again.",
+            true
+        );
     }
 }
-
-function showLoginScreen() {
-    const loginScreen = $("loginScreen");
-    const dashboard = $("dashboard");
-
-    if (loginScreen) loginScreen.style.display = "block";
-    if (dashboard) dashboard.style.display = "none";
-}
-
 /* ---------- LOGOUT ---------- */
 
 
@@ -2071,18 +2294,44 @@ function renderProducts() {
         product => product.active !== false
     );
 
+    const searchInput = $("saleProductSearch");
+
+    // Connect the search bar only once.
+    if (searchInput && !searchInput.dataset.searchConnected) {
+        searchInput.addEventListener("input", renderProducts);
+        searchInput.dataset.searchConnected = "true";
+    }
+
+    const searchTerm = (searchInput?.value || "")
+        .trim()
+        .toLowerCase();
+
     ["productList", "productListSale"].forEach(id => {
         const area = $(id);
         if (!area) return;
 
         area.innerHTML = "";
 
-        if (!activeProducts.length) {
-            area.innerHTML = "<p>No products found.</p>";
+        // Search applies only to the New Sale product list.
+        const displayedProducts = id === "productListSale"
+            ? activeProducts.filter(product =>
+                (product.product_name || "")
+                    .toLowerCase()
+                    .includes(searchTerm) ||
+                (product.sku || "")
+                    .toLowerCase()
+                    .includes(searchTerm)
+            )
+            : activeProducts;
+
+        if (!displayedProducts.length) {
+            area.innerHTML = searchTerm && id === "productListSale"
+                ? "<p>No matching products found.</p>"
+                : "<p>No products found.</p>";
             return;
         }
 
-        activeProducts.forEach(product => {
+        displayedProducts.forEach(product => {
             const card = document.createElement("div");
             card.className = "card";
 
@@ -2093,19 +2342,21 @@ function renderProducts() {
                 <p>Stock: ${Number(product.quantity || 0)}</p>
                 <p>Tax Category: ${escapeHTML(product.tax_category || "standard")}</p>
 
-              <button type="button"
-                  onclick="editProduct('${product.id}')">
-                  Edit Product
-              </button>
-              <button type="button"
-                   onclick="toggleProductStatus('${product.id}', false)">
-                   Deactivate Product
-              </button>
-              <button type="button"
+                <button type="button"
+                    onclick="editProduct('${product.id}')">
+                    Edit Product
+                </button>
+
+                <button type="button"
+                    onclick="toggleProductStatus('${product.id}', false)">
+                    Deactivate Product
+                </button>
+
+                <button type="button"
                     ${Number(product.quantity) <= 0 ? "disabled" : ""}
                     onclick="addToCart('${product.id}')">
                     Add to Cart
-              </button>
+                </button>
             `;
 
             area.appendChild(card);
@@ -2124,6 +2375,7 @@ function renderProducts() {
         `).join("");
     }
 }
+
 
 function editProduct(productId) {
     const product = products.find(
@@ -3752,6 +4004,7 @@ async function confirmPayment(paymentId) {
 
 /* ---------- ROLE PERMISSIONS ---------- */
 
+
 const PAGE_PERMISSIONS = {
     overview: ["admin", "manager", "cashier"],
     pos: ["admin", "manager", "cashier"],
@@ -3766,27 +4019,45 @@ const PAGE_PERMISSIONS = {
     lowstock: ["admin", "manager"],
     analytics: ["admin", "manager"],
     settings: ["admin"],
+    subscriptions: ["admin"],
+    nexora_admin: ["admin"],
+    devices: ["admin"],
     history: ["admin", "manager", "cashier"],
     customers: ["admin", "manager", "cashier"]
 };
 
+
 /* ---------- PAGE NAVIGATION ---------- */
 
 
-function showPage(page) {
+function showPage(page, nexoraVerified = false) {
     if (!profile) {
         return message("Please sign in first.", true);
     }
 
-    const allowedRoles = PAGE_PERMISSIONS[page];
-    if (isOfflineSession) {
-    const offlineAllowedPages = Object.keys(PAGE_PERMISSIONS);
+    // Show only buttons permitted for this user's role.
+    applyRolePermissions();
 
-    if (!offlineAllowedPages.includes(page)) {
-        return message("Page not found.", true);
+   // Keep expired or unverified subscriptions on the subscription page.
+if (subscriptionAccessLocked && page !== "subscriptions") {
+    return showPage("subscriptions");
+}
+
+    if (page === "nexora_admin" && !nexoraVerified) {
+        openNexoraAdmin();
+        return;
     }
+
+    const allowedRoles = PAGE_PERMISSIONS[page];
+
+    if (isOfflineSession) {
+        const offlineAllowedPages = Object.keys(PAGE_PERMISSIONS);
+
+        if (!offlineAllowedPages.includes(page)) {
+            return message("Page not found.", true);
+        }
     }
-  
+
     if (!allowedRoles) {
         return message("Page not found.", true);
     }
@@ -3795,12 +4066,10 @@ function showPage(page) {
         return message("You do not have permission to access this page.", true);
     }
 
-    // Hide all dashboard page sections.
     document.querySelectorAll("section[data-page]").forEach(section => {
         section.style.display = "none";
     });
 
-    // Find the section using its data-page attribute.
     const target = document.querySelector(
         `section[data-page="${page}"]`
     );
@@ -3811,7 +4080,6 @@ function showPage(page) {
 
     target.style.display = "block";
 
-    // Highlight the selected navigation button.
     document.querySelectorAll("button[data-page]").forEach(button => {
         button.classList.toggle(
             "active",
@@ -3822,24 +4090,34 @@ function showPage(page) {
     clearMessage();
 
     switch (page) {
+        case "overview":
+            if (
+                profile.role === "admin" &&
+                !isOfflineSession &&
+                typeof loadSubscriptionReminders === "function"
+            ) {
+                loadSubscriptionReminders();
+            }
+            break;
+
         case "pos":
-             loadProducts();
-             loadCheckoutCustomers();
-             break;
+            loadProducts();
+            loadCheckoutCustomers();
+            break;
 
         case "products":
         case "inventory":
-              loadProducts();
-              break;
-        
+            loadProducts();
+            break;
+
         case "sales":
-             loadProducts();
-             loadCheckoutCustomers();
-             break;
+            loadProducts();
+            loadCheckoutCustomers();
+            break;
 
         case "history":
-              loadSalesHistory();
-              break;
+            loadSalesHistory();
+            break;
 
         case "refunds":
             loadRefunds();
@@ -3850,34 +4128,48 @@ function showPage(page) {
             break;
 
         case "customers":
-           loadCustomers();
-           break; 
-        
-        case "employees":
-    if (typeof loadBranches === "function") {
-        loadBranches();
-    }
+            loadCustomers();
+            break;
 
-    if (typeof loadEmployees === "function") {
-        loadEmployees();
-    }
-    break;
-    
-        
+        case "employees":
+            if (typeof loadBranches === "function") {
+                loadBranches();
+            }
+
+            if (typeof loadEmployees === "function") {
+                loadEmployees();
+            }
+            break;
+
         case "branches":
-            if (typeof loadBranches === "function") loadBranches();
+            if (typeof loadBranches === "function") {
+                loadBranches();
+            }
             break;
 
         case "reports":
-            if (typeof loadDailyReport === "function") loadDailyReport();
+            if (typeof loadDailyReport === "function") {
+                loadDailyReport();
+            }
             break;
 
         case "lowstock":
-            if (typeof loadLowStock === "function") loadLowStock();
+            if (typeof loadLowStock === "function") {
+                loadLowStock();
+            }
             break;
 
         case "analytics":
             loadAnalytics();
+            break;
+
+        case "subscriptions":
+            loadSubscriptions();
+            loadSubscriptionStatusIndicator();
+            break;
+
+        case "devices":
+            loadMyDevices();
             break;
     }
 }
@@ -4553,19 +4845,30 @@ if (employeeForm) {
         submitButton.textContent = "Creating employee...";
 
         try {
-            const { data, error } = await db.functions.invoke(
-                "bright-function",
-                {
-                    body: {
-                        email,
-                        password,
-                        full_name: fullName,
-                        username,
-                        role,
-                        branch_id: branchId
-                    }
-                }
-            );
+            
+const { data: sessionData, error: sessionError } =
+    await db.auth.getSession();
+
+if (sessionError || !sessionData.session?.access_token) {
+    throw new Error("Your login session has expired. Please log in again.");
+}
+
+const { data, error } = await db.functions.invoke(
+    "smartpos-create-employee-v2",
+    {
+        body: {
+            email,
+            password,
+            full_name: fullName,
+            username,
+            role,
+            branch_id: branchId
+        },
+        headers: {
+            Authorization: `Bearer ${sessionData.session.access_token}`
+        }
+    }
+);
 
             if (error) throw error;
 
@@ -4722,5 +5025,1798 @@ function toggleThemeSelector() {
         selectTheme(savedTheme);
     }
 }
+
+let salesTrendChart = null;
+let paymentDistributionChart = null;
+
+async function loadAnalytics() {
+    const status = $("analyticsStatus");
+
+    if (!status) return;
+
+    if (profile?.role !== "admin" && profile?.role !== "manager") {
+        status.innerHTML = "<p>Analytics are available to administrators and managers only.</p>";
+        return;
+    }
+
+    if (!navigator.onLine || isOfflineSession) {
+        status.innerHTML = "<p>Connect to the internet to load fresh analytics.</p>";
+        return;
+    }
+
+    status.innerHTML = "<p>Loading analytics...</p>";
+
+    try {
+        const { data, error } = await db.rpc(
+            "smartpos_get_sales_with_payments"
+        );
+
+        if (error) throw error;
+
+        const sales = Array.isArray(data) ? data : [];
+
+        const range = $("analyticsRange")?.value || "daily";
+        const now = new Date();
+
+        const start = new Date(now);
+
+        if (range === "daily") {
+            start.setDate(start.getDate() - 6);
+        } else if (range === "weekly") {
+            start.setDate(start.getDate() - 27);
+        } else {
+            start.setDate(start.getDate() - 179);
+        }
+
+        const filtered = sales.filter(sale => {
+            if (sale.sale_status !== "completed") return false;
+
+            const date = new Date(sale.sale_date);
+
+            return date >= start && date <= now;
+        });
+
+        const groups = {};
+
+        filtered.forEach(sale => {
+            const date = new Date(sale.sale_date);
+            let key;
+
+            if (range === "daily") {
+                key = date.toLocaleDateString("en-ZM", {
+                    day: "numeric",
+                    month: "short",
+                    timeZone: "Africa/Lusaka"
+                });
+            } else if (range === "weekly") {
+                const weekStart = new Date(date);
+                weekStart.setHours(0, 0, 0, 0);
+                weekStart.setDate(
+                    weekStart.getDate() - weekStart.getDay()
+                );
+
+                key = weekStart.toLocaleDateString("en-ZM", {
+                    day: "numeric",
+                    month: "short"
+                });
+            } else {
+                key = date.toLocaleDateString("en-ZM", {
+                    month: "short",
+                    year: "numeric",
+                    timeZone: "Africa/Lusaka"
+                });
+            }
+
+            groups[key] = (groups[key] || 0) +
+                Number(sale.total_amount || 0);
+        });
+
+        const labels = Object.keys(groups);
+        const totals = Object.values(groups);
+
+        if (salesTrendChart) {
+            salesTrendChart.destroy();
+        }
+
+        salesTrendChart = new Chart(
+            $("salesTrendChart"),
+            {
+                type: "line",
+                data: {
+                    labels,
+                    datasets: [{
+                        label: "Sales (ZMW)",
+                        data: totals,
+                        borderWidth: 3,
+                        tension: 0.3,
+                        fill: false
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: true
+                }
+            }
+        );
+
+        const paymentGroups = {};
+
+        filtered.forEach(sale => {
+            const method = sale.payment_method || "Not recorded";
+
+            paymentGroups[method] =
+                (paymentGroups[method] || 0) +
+                Number(sale.payment_amount || 0);
+        });
+
+        if (paymentDistributionChart) {
+            paymentDistributionChart.destroy();
+        }
+
+        paymentDistributionChart = new Chart(
+            $("paymentDistributionChart"),
+            {
+                type: "pie",
+                data: {
+                    labels: Object.keys(paymentGroups),
+                    datasets: [{
+                        data: Object.values(paymentGroups)
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: true
+                }
+            }
+        );
+
+        status.innerHTML = `
+            <p><strong>Transactions analysed:</strong> ${filtered.length}</p>
+            <p><strong>Total sales:</strong> ${money(
+                filtered.reduce(
+                    (sum, sale) => sum + Number(sale.total_amount || 0),
+                    0
+                )
+            )}</p>
+        `;
+
+    } catch (error) {
+        console.error("Analytics error:", error);
+        status.innerHTML = "<p>Unable to load analytics.</p>";
+        message(error.message, true);
+    }
+}
+
+function toggleAnalytics() {
+    const panel = $("analyticsPanel");
+
+    if (!panel) return;
+
+    const isHidden = panel.style.display === "none";
+
+    panel.style.display = isHidden ? "block" : "none";
+
+    if (isHidden) {
+        loadAnalytics();
+    }
+}
+
+
+
+async function loadSubscriptions() {
+    const currentArea = $("currentSubscription");
+    const plansArea = $("subscriptionPlans");
+    const messageArea = $("subscriptionMessage");
+
+    if (!currentArea || !plansArea) return;
+
+    if (!navigator.onLine || isOfflineSession) {
+        currentArea.innerHTML =
+            "<p>Connect to the internet to view subscription details.</p>";
+        return;
+    }
+
+    if (!profile?.store_id) {
+        currentArea.innerHTML =
+            "<p>Store information is unavailable. Please sign in again.</p>";
+        return;
+    }
+
+    currentArea.innerHTML = "<p>Loading subscription...</p>";
+    plansArea.innerHTML = "<p>Loading packages...</p>";
+
+    if (messageArea) messageArea.innerHTML = "";
+
+    try {
+        const [subscriptionResult, plansResult] = await Promise.all([
+            db.from("store_subscriptions")
+                .select(`
+                    id, status, plan_id, started_at,
+                    trial_ends_at, current_period_end,
+                    offline_grace_until
+                `)
+                .eq("store_id", profile.store_id)
+                .maybeSingle(),
+
+            db.from("subscription_plans")
+                .select(`
+                    id, plan_code, plan_name, description,
+                    monthly_price, currency, device_limit,
+                    offline_grace_hours
+                `)
+                .eq("active", true)
+                .order("monthly_price", { ascending: true })
+        ]);
+
+        if (subscriptionResult.error) throw subscriptionResult.error;
+        if (plansResult.error) throw plansResult.error;
+
+        const subscription = subscriptionResult.data;
+        const plans = plansResult.data || [];
+
+        if (!subscription) {
+            currentArea.innerHTML =
+                "<p>No subscription record was found for this store.</p>";
+        } else {
+            const currentPlan = plans.find(
+                plan => plan.id === subscription.plan_id
+            );
+
+            const trialEnd = subscription.trial_ends_at
+                ? new Date(subscription.trial_ends_at)
+                : null;
+
+            const daysRemaining = trialEnd &&
+                !isNaN(trialEnd.getTime())
+                ? Math.max(0, Math.ceil(
+                    (trialEnd.getTime() - Date.now()) / 86400000
+                ))
+                : null;
+
+            const formatDate = value => {
+                if (!value) return "Not set";
+
+                const date = new Date(value);
+
+                return isNaN(date.getTime())
+                    ? "Not available"
+                    : date.toLocaleDateString("en-ZM", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                        timeZone: "Africa/Lusaka"
+                    });
+            };
+
+            currentArea.innerHTML = `
+                <div class="card">
+                    <h3>Current Package</h3>
+                    <h2>${escapeHTML(
+                        currentPlan?.plan_name || "Current Plan"
+                    )}</h2>
+
+                    <p>Status:
+                        <strong>${escapeHTML(subscription.status)}</strong>
+                    </p>
+
+                    <p>Started: ${formatDate(subscription.started_at)}</p>
+                    <p>Trial ends: ${formatDate(subscription.trial_ends_at)}</p>
+
+                    ${
+                        subscription.status === "trialing" &&
+                        daysRemaining !== null
+                        ? `<p><strong>${daysRemaining} trial day(s) remaining.</strong></p>`
+                        : ""
+                    }
+
+                    <p>Current period ends:
+                        ${formatDate(subscription.current_period_end)}
+                    </p>
+
+                    <p>Offline grace until:
+                        ${formatDate(subscription.offline_grace_until)}
+                    </p>
+                </div>
+            `;
+        }
+
+        if (!plans.length) {
+            plansArea.innerHTML =
+                "<p>No active subscription packages found.</p>";
+            return;
+        }
+
+        const paidPlans = plans.filter(
+            plan => Number(plan.monthly_price) > 0
+        );
+
+        plansArea.innerHTML = `
+            <div class="card">
+                <h3>Choose Your Package</h3>
+                <p>Select a monthly package to continue.</p>
+            </div>
+
+            ${plans.map(plan => `
+                <div class="card">
+                    <h3>${escapeHTML(plan.plan_name)}</h3>
+
+                    <h2>${money(plan.monthly_price)}
+                        <small>/ month</small>
+                    </h2>
+
+                    <p>${escapeHTML(plan.description || "")}</p>
+
+                    <p>Device limit: ${Number(plan.device_limit)}</p>
+                    <p>Offline grace: ${Number(plan.offline_grace_hours)} hours</p>
+
+                    ${
+                        Number(plan.monthly_price) > 0
+                        ? `<button type="button"
+                            class="chooseSubscriptionPlan"
+                            data-plan-id="${escapeHTML(plan.id)}">
+                            Choose ${escapeHTML(plan.plan_name)}
+                           </button>`
+                        : `<p>Free trial package</p>`
+                    }
+                </div>
+            `).join("")}
+
+            <div id="subscriptionPaymentPanel"
+                 class="card"
+                 style="display:none;">
+
+                <h3>MTN Mobile Money Payment</h3>
+
+                <p>Selected package:
+                    <strong id="selectedSubscriptionPlan"></strong>
+                </p>
+
+                <p>Amount to pay:
+                    <strong id="selectedSubscriptionAmount"></strong>
+                </p>
+
+                <hr>
+
+                <p><strong>MTN payment number:</strong>
+                    +260 764 599 099
+                </p>
+
+                <p><strong>Account name:</strong>
+                    Masauso Phiri
+                </p>
+
+                <p>Make your payment using MTN Mobile Money.
+                Then enter the transaction details below.</p>
+
+                <form id="subscriptionPaymentForm">
+
+                    <label>MTN transaction reference</label>
+                    <input
+                        type="text"
+                        id="subscriptionTransactionReference"
+                        required
+                        maxlength="100"
+                        placeholder="Enter transaction reference">
+
+                    <label>Your MTN phone number</label>
+                    <input
+                        type="tel"
+                        id="subscriptionPayerPhone"
+                        required
+                        maxlength="20"
+                        placeholder="Example: 076XXXXXXX">
+
+                    <button type="submit" id="submitSubscriptionPayment">
+                        Submit Payment for Verification
+                    </button>
+                </form>
+
+                <p id="subscriptionPaymentStatus"></p>
+
+                <p><small>
+                    Your subscription will remain pending until Nexora
+                    verifies your payment.
+                </small></p>
+            </div>
+        `;
+
+        let selectedPlan = null;
+
+        const paymentPanel = $("subscriptionPaymentPanel");
+        const paymentForm = $("subscriptionPaymentForm");
+        const paymentStatus = $("subscriptionPaymentStatus");
+
+        plansArea.querySelectorAll(".chooseSubscriptionPlan")
+            .forEach(button => {
+                button.addEventListener("click", () => {
+                    selectedPlan = paidPlans.find(
+                        plan => plan.id === button.dataset.planId
+                    );
+
+                    if (!selectedPlan) return;
+
+                    $("selectedSubscriptionPlan").textContent =
+                        selectedPlan.plan_name;
+
+                    $("selectedSubscriptionAmount").textContent =
+                        money(selectedPlan.monthly_price);
+
+                    paymentStatus.textContent = "";
+                    paymentPanel.style.display = "block";
+
+                    paymentPanel.scrollIntoView({
+                        behavior: "smooth",
+                        block: "start"
+                    });
+                });
+            });
+
+        paymentForm.addEventListener("submit", async event => {
+            event.preventDefault();
+
+            if (!selectedPlan) {
+                paymentStatus.textContent =
+                    "Please choose a package first.";
+                return;
+            }
+
+            const reference = $(
+                "subscriptionTransactionReference"
+            ).value.trim();
+
+            const phone = $("subscriptionPayerPhone").value.trim();
+
+            if (!reference || !phone) {
+                paymentStatus.textContent =
+                    "Enter both payment details.";
+                return;
+            }
+
+            const submitButton = $("submitSubscriptionPayment");
+
+            submitButton.disabled = true;
+            submitButton.textContent = "Submitting...";
+            paymentStatus.textContent = "";
+
+            try {
+                const { data, error } = await db.rpc(
+                    "smartpos_submit_subscription_payment",
+                    {
+                        p_plan_id: selectedPlan.id,
+                        p_transaction_reference: reference,
+                        p_payer_phone: phone
+                    }
+                );
+
+                if (error) throw error;
+
+                paymentStatus.textContent =
+                    "Payment request submitted successfully. " +
+                    "Your subscription is awaiting Nexora verification.";
+
+                paymentForm.reset();
+                selectedPlan = null;
+                paymentPanel.style.display = "none";
+
+            } catch (error) {
+                console.error("Subscription payment error:", error);
+
+                paymentStatus.textContent =
+                    "Submission failed: " +
+                    (error.message || String(error));
+
+            } finally {
+                submitButton.disabled = false;
+                submitButton.textContent =
+                    "Submit Payment for Verification";
+            }
+        });
+
+    } catch (error) {
+        console.error("Subscription loading error:", error);
+
+        currentArea.innerHTML =
+            "<p>Unable to load subscription information.</p>";
+
+        plansArea.innerHTML =
+            "<p>Unable to load subscription packages.</p>";
+
+        if (messageArea) {
+            messageArea.textContent = error.message;
+        }
+    }
+}
+
+async function openNexoraAdmin() {
+    try {
+        const { data, error } = await db.rpc("nexora_is_admin");
+
+        if (error || data !== true) {
+            message("Nexora administrator access denied.", true);
+            return;
+        }
+
+        showPage("nexora_admin", true);
+        loadNexoraPayments();
+
+} catch (error) {
+    console.error("Nexora access error:", error);
+
+    message(
+        "Nexora error: " + (error.message || String(error)),
+        true
+    );
+    }
+}
+
+
+
+async function updateNexoraAdminButton() {
+    const button = $("nexoraAdminNavButton");
+
+    if (!button) return;
+
+    // Never show the Nexora button during offline sessions.
+    button.style.display = "none";
+
+    if (!navigator.onLine || isOfflineSession || !currentUser) {
+        return;
+    }
+
+    try {
+        const { data, error } = await db.rpc("nexora_is_admin");
+
+        if (error) throw error;
+
+        button.style.display = data === true ? "inline-block" : "none";
+
+    } catch (error) {
+        console.error("Nexora button access check:", error);
+        button.style.display = "none";
+    }
+}
+
+async function loadNexoraPayments() {
+    const area = $("nexoraPaymentList");
+    const summary = $("nexoraPaymentSummary");
+
+    if (!area) return;
+
+    area.innerHTML = "<p>Loading payment requests...</p>";
+
+    try {
+        const { data, error } = await db.rpc(
+            "nexora_get_subscription_payments"
+        );
+
+        if (error) throw error;
+
+        const payments = data || [];
+
+        const pending = payments.filter(
+            p => p.payment_status === "pending"
+        ).length;
+
+        if (summary) {
+            summary.innerHTML = `
+                <p><strong>Total requests:</strong> ${payments.length}</p>
+                <p><strong>Pending verification:</strong> ${pending}</p>
+            `;
+        }
+
+        if (payments.length === 0) {
+            area.innerHTML = "<p>No subscription payment requests yet.</p>";
+            return;
+        }
+
+        area.innerHTML = payments.map(p => `
+            <div class="card">
+                <h3>${escapeHTML(p.store_name || "Unknown Store")}</h3>
+                <p><strong>Package:</strong> ${escapeHTML(p.plan_name || "")}</p>
+                <p><strong>Amount:</strong> ${escapeHTML(p.currency || "ZMW")} ${Number(p.amount).toFixed(2)}</p>
+                <p><strong>Payer phone:</strong> ${escapeHTML(p.payer_phone || "")}</p>
+                <p><strong>Transaction reference:</strong> ${escapeHTML(p.transaction_reference || "")}</p>
+                <p><strong>Status:</strong> ${escapeHTML(p.payment_status || "")}</p>
+                <p><strong>Submitted:</strong> ${new Date(p.created_at).toLocaleString()}</p>
+
+                ${p.payment_status === "pending" ? `
+                    <button type="button"
+                        onclick="approveNexoraPayment('${p.payment_id}')">
+                        Approve Payment
+                    </button>
+
+                    <button type="button"
+                        onclick="rejectNexoraPayment('${p.payment_id}')">
+                        Reject Payment
+                    </button>
+                ` : ""}
+            </div>
+        `).join("");
+
+    } catch (error) {
+        console.error("Nexora payments error:", error);
+        area.innerHTML =
+            "<p>Could not load payments: " +
+            escapeHTML(error.message || String(error)) +
+            "</p>";
+    }
+}
+
+async function approveNexoraPayment(paymentId) {
+    const reference = prompt(
+        "Enter the transaction reference exactly as verified in your MTN wallet:"
+    );
+
+    if (!reference || !reference.trim()) return;
+
+    if (!confirm("Have you verified that this payment was received?")) {
+        return;
+    }
+
+    try {
+        const { error } = await db.rpc(
+            "nexora_approve_subscription_payment",
+            {
+                p_payment_id: paymentId,
+                p_verified_reference: reference.trim()
+            }
+        );
+
+        if (error) throw error;
+
+        alert("Payment approved. Subscription activated successfully.");
+        await loadNexoraPayments();
+
+    } catch (error) {
+        console.error("Payment approval error:", error);
+        alert("Approval failed: " + error.message);
+    }
+}
+
+
+async function rejectNexoraPayment(paymentId) {
+    const reason = prompt("Enter the reason for rejecting this payment:");
+
+    if (!reason || !reason.trim()) return;
+
+    try {
+        const { error } = await db.rpc(
+            "nexora_reject_subscription_payment",
+            {
+                p_payment_id: paymentId,
+                p_reason: reason.trim()
+            }
+        );
+
+        if (error) throw error;
+
+        alert("Payment request rejected.");
+        await loadNexoraPayments();
+
+    } catch (error) {
+        console.error("Payment rejection error:", error);
+        alert("Rejection failed: " + error.message);
+    }
+}
+
+async function loadSubscriptionPaymentHistory() {
+    const area = $("subscriptionPaymentHistory");
+
+    if (!area) return;
+
+    if (!profile || !profile.store_id) {
+        area.innerHTML = "<p>Store information is unavailable.</p>";
+        return;
+    }
+
+    area.innerHTML = "<p>Loading payment history...</p>";
+
+    try {
+        const { data: payments, error } = await db
+            .from("subscription_payments")
+            .select(`
+                id,
+                plan_id,
+                amount,
+                currency,
+                transaction_reference,
+                payment_status,
+                created_at,
+                verified_at
+            `)
+            .eq("store_id", profile.store_id)
+            .order("created_at", { ascending: false })
+            .limit(10);
+
+        if (error) throw error;
+
+        if (!payments || payments.length === 0) {
+            area.innerHTML = "<p>No subscription payments submitted yet.</p>";
+            return;
+        }
+
+        const { data: plans, error: plansError } = await db
+            .from("subscription_plans")
+            .select("id, plan_name");
+
+        if (plansError) throw plansError;
+
+        const planNames = {};
+
+        (plans || []).forEach(plan => {
+            planNames[plan.id] = plan.plan_name;
+        });
+
+        area.innerHTML = payments.map(payment => {
+            const status = payment.payment_status;
+
+            const statusLabel = {
+                pending: "Pending verification",
+                approved: "Approved",
+                rejected: "Rejected"
+            }[status] || status;
+
+            const statusColor = {
+                pending: "#d97706",
+                approved: "#16a34a",
+                rejected: "#dc2626"
+            }[status] || "#666";
+
+            return `
+                <div class="card">
+                    <h3>${escapeHTML(
+                        planNames[payment.plan_id] || "Subscription Package"
+                    )}</h3>
+
+                    <p>
+                        <strong>Amount:</strong>
+                        ${escapeHTML(payment.currency)}
+                        ${Number(payment.amount).toFixed(2)}
+                    </p>
+
+                    <p>
+                        <strong>Transaction Reference:</strong>
+                        ${escapeHTML(payment.transaction_reference || "")}
+                    </p>
+
+                    <p>
+                        <strong>Submitted:</strong>
+                        ${new Date(payment.created_at).toLocaleString()}
+                    </p>
+
+                    <p>
+                        <strong>Status:</strong>
+                        <span style="color:${statusColor};font-weight:bold;">
+                            ${escapeHTML(statusLabel)}
+                        </span>
+                    </p>
+
+                    ${payment.verified_at ? `
+                        <p>
+                            <strong>Verified:</strong>
+                            ${new Date(payment.verified_at).toLocaleString()}
+                        </p>
+                    ` : ""}
+                </div>
+            `;
+        }).join("");
+
+    } catch (error) {
+        console.error("Subscription payment history error:", error);
+
+        area.innerHTML =
+            "<p>Could not load payment history: " +
+            escapeHTML(error.message || String(error)) +
+            "</p>";
+    }
+}
+
+
+async function testSubscriptionAccess() {
+    try {
+        const { data, error } = await db.rpc(
+            "smartpos_check_subscription_access"
+        );
+
+        if (error) throw error;
+
+        console.log("SUBSCRIPTION ACCESS TEST:", data);
+
+        message(
+            data.access_allowed
+                ? "Subscription check passed: " + data.reason
+                : "Subscription check: " + data.reason,
+            !data.access_allowed
+        );
+
+    } catch (error) {
+        console.error("Subscription test error:", error);
+        message("Subscription test failed: " + error.message, true);
+    }
+}
+
+
+// Save subscription information without losing
+// an existing signed offline entitlement.
+async function saveOfflineSubscription(subscriptionData) {
+    if (!smartposOfflineDB) {
+        throw new Error("Offline database is not ready.");
+    }
+
+    if (!subscriptionData || !subscriptionData.store_id) {
+        throw new Error("Subscription information is incomplete.");
+    }
+
+    return new Promise((resolve, reject) => {
+        const transaction = smartposOfflineDB.transaction(
+            ["offline_subscriptions"],
+            "readwrite"
+        );
+
+        const store = transaction.objectStore(
+            "offline_subscriptions"
+        );
+
+        const request = store.get(subscriptionData.store_id);
+
+        request.onsuccess = function () {
+            const existing = request.result || {};
+
+            store.put({
+                ...existing,
+                ...subscriptionData,
+
+                // Keep the existing signed entitlement
+                // unless a new one is supplied.
+                offline_entitlement:
+                    subscriptionData.offline_entitlement ||
+                    existing.offline_entitlement ||
+                    null,
+
+                cached_at: new Date().toISOString()
+            });
+        };
+
+        request.onerror = () => reject(request.error);
+
+        transaction.oncomplete = () => resolve(true);
+        transaction.onerror = () => reject(transaction.error);
+        transaction.onabort = () => reject(transaction.error);
+    });
+}
+
+
+// Check saved subscription access when offline.
+
+async function getOfflineSubscriptionAccess(storeId) {
+    if (!smartposOfflineDB || !storeId || !profile) {
+        return {
+            access_allowed: false,
+            reason: "No saved subscription or employee profile is available."
+        };
+    }
+
+    return new Promise((resolve, reject) => {
+        const transaction = smartposOfflineDB.transaction(
+            ["offline_subscriptions"],
+            "readonly"
+        );
+
+        const store = transaction.objectStore(
+            "offline_subscriptions"
+        );
+
+        const request = store.get(storeId);
+
+        request.onsuccess = function () {
+            const subscription = request.result;
+
+            if (!subscription) {
+                resolve({
+                    access_allowed: false,
+                    reason: "No saved subscription was found. Connect to the internet to validate your subscription."
+                });
+                return;
+            }
+
+            const graceUntil = subscription.offline_grace_until
+                ? new Date(subscription.offline_grace_until).getTime()
+                : 0;
+
+            const validStatus = ["active", "trialing"].includes(
+                subscription.stored_status
+            );
+
+            const entitlement = subscription.offline_entitlement;
+
+            if (
+                !entitlement ||
+                !entitlement.entitlement_id ||
+                !entitlement.payload ||
+                !entitlement.signature ||
+                !entitlement.expires_at
+            ) {
+                resolve({
+                    ...subscription,
+                    access_allowed: false,
+                    reason: "No signed offline entitlement is saved. Connect to the internet and ask an administrator to refresh this terminal."
+                });
+                return;
+            }
+
+            let payload;
+
+            try {
+                payload = JSON.parse(entitlement.payload);
+            } catch (error) {
+                resolve({
+                    ...subscription,
+                    access_allowed: false,
+                    reason: "The saved offline entitlement is invalid."
+                });
+                return;
+            }
+
+            // Find this store and branch's saved terminal credentials.
+            const prefix =
+                `smartpos_device_${profile.store_id}_${profile.branch_id}_`;
+
+            let matchingDevice = null;
+
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+
+                if (!key || !key.startsWith(prefix)) {
+                    continue;
+                }
+
+                try {
+                    const credentials = JSON.parse(
+                        localStorage.getItem(key)
+                    );
+
+                    if (
+                        credentials?.device_id === entitlement.device_id &&
+                        credentials?.device_token &&
+                        credentials?.register_id
+                    ) {
+                        matchingDevice = credentials;
+                        break;
+                    }
+                } catch (error) {
+                    console.warn(
+                        "Could not read saved terminal credentials:",
+                        error
+                    );
+                }
+            }
+
+            const entitlementExpiry = new Date(
+                entitlement.expires_at
+            ).getTime();
+
+            const payloadExpiry = new Date(
+                payload.expires_at
+            ).getTime();
+
+            const validEntitlement =
+                payload.store_id === storeId &&
+                payload.store_id === profile.store_id &&
+                payload.device_id === entitlement.device_id &&
+                payload.entitlement_id === entitlement.entitlement_id &&
+                entitlement.store_id === storeId &&
+                matchingDevice !== null &&
+                Number.isFinite(entitlementExpiry) &&
+                entitlementExpiry > Date.now() &&
+                payloadExpiry === entitlementExpiry;
+
+            const allowed =
+                validStatus &&
+                graceUntil > Date.now() &&
+                validEntitlement;
+
+            resolve({
+                ...subscription,
+                access_allowed: allowed,
+                reason: allowed
+                    ? "Offline access is allowed during the signed entitlement and subscription grace period."
+                    : "Offline access could not be verified or its grace period has expired. Connect to the internet and ask an administrator to refresh access."
+            });
+        };
+
+        request.onerror = () => reject(request.error);
+    });
+}
+
+
+// Validate subscription online and save the result for offline use.
+async function validateAndCacheSubscription() {
+    try {
+        if (!navigator.onLine || isOfflineSession) {
+            throw new Error("An online connection is required for subscription validation.");
+        }
+
+        const { data, error } = await db.rpc(
+            "smartpos_check_subscription_access"
+        );
+
+        if (error) throw error;
+
+        if (!data || !data.store_id) {
+            throw new Error("The subscription could not be verified for this store.");
+        }
+
+        await saveOfflineSubscription(data);
+
+        console.log("Subscription validated and cached:", data);
+
+        message(
+            data.access_allowed
+                ? "Subscription verified and saved for offline use."
+                : data.reason,
+            !data.access_allowed
+        );
+
+        return data;
+
+    } catch (error) {
+        console.error("Subscription validation error:", error);
+        message("Subscription validation failed: " + error.message, true);
+        return null;
+    }
+}
+
+
+// Request and securely cache a signed offline entitlement.
+async function issueOfflineEntitlement() {
+    console.log("ENTITLEMENT DIAGNOSTIC:", {
+        online: navigator.onLine,
+        offlineSession: isOfflineSession,
+        profileExists: !!profile,
+        role: profile?.role,
+        storeId: profile?.store_id,
+        branchId: profile?.branch_id
+    });
+
+    if (!navigator.onLine || isOfflineSession) {
+        console.log("ENTITLEMENT SKIPPED: Offline or no internet.");
+        return null;
+    }
+
+    if (!profile || !["admin", "manager"].includes(profile.role)) {
+        console.log("ENTITLEMENT SKIPPED: Profile or role restriction.");
+        return null;
+    }
+
+    if (
+        !profile ||
+        !["admin", "manager"].includes(profile.role)
+    ) {
+        return null;
+    }
+
+    // Reuse the terminal's existing registered credentials.
+    const device = await ensureSmartPOSDevice();
+
+    console.log("ENTITLEMENT DEVICE CHECK:", {
+    device_id: device.device_id,
+    store_id: profile.store_id,
+    branch_id: profile.branch_id
+});
+  
+    console.log("ENTITLEMENT DEVICE CHECK:", {
+    device_id: device.device_id,
+    store_id: profile.store_id,
+    branch_id: profile.branch_id
+});
+    const { data, error } = await db.rpc(
+        "smartpos_issue_offline_entitlement",
+        {
+            p_device_id: device.device_id,
+            p_device_token: device.device_token
+        }
+    );
+
+    if (error) {
+    console.error("OFFLINE ENTITLEMENT RPC ERROR:", {
+        message: error.message,
+        details: error.details,
+        hint: error.hint,
+        code: error.code
+    });
+
+    throw new Error(
+        "Offline entitlement RPC failed: " +
+        error.message +
+        (error.details ? " | " + error.details : "")
+    );
+    }} 
+async function issueOfflineEntitlement() {
+    if (!navigator.onLine || isOfflineSession) return null;
+
+    if (!profile || !["admin", "manager"].includes(profile.role)) {
+        return null;
+    }
+
+    const device = await ensureSmartPOSDevice();
+
+    console.log("ENTITLEMENT DEVICE CHECK:", {
+        device_id: device.device_id,
+        register_id: device.register_id,
+        store_id: profile.store_id,
+        branch_id: profile.branch_id
+    });
+
+    const { data, error } = await db.rpc(
+        "smartpos_issue_offline_entitlement",
+        {
+            p_device_id: device.device_id,
+            p_device_token: device.device_token
+        }
+    );
+
+    if (error) {
+        console.error("OFFLINE ENTITLEMENT RPC ERROR:", {
+            message: error.message,
+            code: error.code,
+            details: error.details
+        });
+
+        throw new Error(
+            "Offline entitlement RPC failed: " + error.message
+        );
+    }
+
+    if (
+        !data ||
+        data.success !== true ||
+        !data.entitlement_id ||
+        !data.payload ||
+        !data.signature ||
+        !data.expires_at
+    ) {
+        throw new Error(
+            "Supabase did not return a valid offline entitlement."
+        );
+    }
+
+    let payloadData;
+
+    try {
+        payloadData = JSON.parse(data.payload);
+    } catch (error) {
+        throw new Error("The offline entitlement payload is invalid.");
+    }
+
+    if (
+        payloadData.store_id !== profile.store_id ||
+        payloadData.device_id !== device.device_id ||
+        payloadData.entitlement_id !== data.entitlement_id
+    ) {
+        throw new Error(
+            "The offline entitlement does not match this terminal."
+        );
+    }
+
+    const entitlement = {
+        entitlement_id: data.entitlement_id,
+        payload: data.payload,
+        signature: data.signature,
+        expires_at: data.expires_at,
+        device_id: device.device_id,
+        store_id: profile.store_id
+    };
+
+    await saveOfflineSubscription({
+        store_id: profile.store_id,
+        offline_entitlement: entitlement
+    });
+
+    console.log(
+        "Signed offline entitlement saved:",
+        entitlement.entitlement_id
+    );
+
+    return entitlement;
+}
+
+
+async function testOfflineSubscription() {
+    try {
+        if (!profile || !profile.store_id) {
+            throw new Error("Store profile not available.");
+        }
+
+        const result = await getOfflineSubscriptionAccess(
+            profile.store_id
+        );
+
+        console.log("OFFLINE SUBSCRIPTION TEST:", result);
+
+        message(
+            result.access_allowed
+                ? "Offline subscription test passed: " + result.reason
+                : "Offline subscription test failed: " + result.reason,
+            !result.access_allowed
+        );
+
+    } catch (error) {
+        console.error(error);
+        message("Offline test error: " + error.message, true);
+    }
+}
+
+async function loadMyDevices() {
+    const list = $("myDeviceList");
+    const summary = $("deviceSummary");
+    const messageBox = $("deviceMessage");
+
+    if (!list || !summary || !messageBox) return;
+
+    list.innerHTML = "<p>Loading registered devices...</p>";
+    summary.innerHTML = "";
+    messageBox.textContent = "";
+
+    try {
+        const { data, error } = await db.rpc(
+            "smartpos_get_my_devices"
+        );
+
+        if (error) throw error;
+
+        const devices = data || [];
+
+        const activeDevices = devices.filter(
+            device => device.active === true
+        ).length;
+
+        summary.innerHTML = `
+            <p><strong>Total registered devices:</strong> ${devices.length}</p>
+            <p><strong>Active devices:</strong> ${activeDevices}</p>
+        `;
+
+        if (devices.length === 0) {
+            list.innerHTML = "<p>No devices have been registered yet.</p>";
+            return;
+        }
+
+        list.innerHTML = devices.map(device => `
+            <div class="card" style="margin-top:12px;">
+                <h3>${escapeHTML(device.device_name)}</h3>
+
+                <p>
+                    <strong>Type:</strong>
+                    ${escapeHTML(device.device_type)}
+                </p>
+
+                <p>
+                    <strong>Status:</strong>
+                    ${device.active ? "Active" : "Inactive"}
+                </p>
+
+                <p>
+                    <strong>Last sync:</strong>
+                    ${device.last_sync_at
+                        ? new Date(device.last_sync_at).toLocaleString()
+                        : "Not synced yet"}
+                </p>
+
+                <p>
+                    <strong>Registered:</strong>
+                    ${new Date(device.created_at).toLocaleDateString()}
+                </p>
+
+                ${device.active ? `
+                    <button
+                        type="button"
+                        onclick="deactivateSmartPOSDevice('${device.device_id}')">
+                        Deactivate Device
+                    </button>
+                ` : ""}
+            </div>
+        `).join("");
+
+    } catch (error) {
+        console.error("Device loading error:", error);
+        list.innerHTML = "<p>Unable to load registered devices.</p>";
+        messageBox.textContent = error.message || "Device loading failed.";
+    }
+}
+
+async function deactivateSmartPOSDevice(deviceId) {
+    if (!deviceId) {
+        return message("Invalid device selected.", true);
+    }
+
+    const confirmed = confirm(
+        "Are you sure you want to deactivate this device? It will no longer be allowed to sync sales."
+    );
+
+    if (!confirmed) return;
+
+    try {
+        const { data, error } = await db.rpc(
+            "smartpos_deactivate_device",
+            { p_device_id: deviceId }
+        );
+
+        if (error) throw error;
+
+        if (!data || !data.success) {
+            throw new Error("Device deactivation failed.");
+        }
+
+        message(data.message);
+        await loadMyDevices();
+
+    } catch (error) {
+        console.error("Device deactivation error:", error);
+        message(error.message || "Unable to deactivate device.", true);
+    }
+}
+
+async function runSubscriptionExpiry() {
+    const output = $("subscriptionExpiryMessage");
+
+    if (!output) return;
+
+    const confirmed = confirm(
+        "Check all businesses and expire subscriptions whose trial or paid period has ended?"
+    );
+
+    if (!confirmed) return;
+
+    output.textContent = "Checking subscriptions...";
+
+    try {
+        const { data, error } = await db.rpc(
+            "nexora_expire_subscriptions"
+        );
+
+        if (error) throw error;
+
+        if (!data || !data.success) {
+            throw new Error("Subscription expiry check failed.");
+        }
+
+        output.textContent =
+            "Expiry check completed. " +
+            data.expired_trials +
+            " expired trial(s), " +
+            data.expired_paid_subscriptions +
+            " expired paid subscription(s).";
+
+        await loadNexoraPayments();
+
+    } catch (error) {
+        console.error("Subscription expiry error:", error);
+        output.textContent =
+            "Error: " + (error.message || "Unable to check subscriptions.");
+    }
+}
+
+
+async function loadSubscriptionReminders() {
+    const panel = document.getElementById("subscriptionReminderPanel");
+    const list = document.getElementById("subscriptionReminderList");
+
+    if (!panel || !list || !profile || profile.role !== "admin") {
+        return;
+    }
+
+    panel.style.display = "block";
+    list.textContent = "Loading notifications...";
+
+    try {
+        const { data, error } = await db
+            .from("subscription_reminders")
+            .select("id, message, reminder_type, created_at, read_at")
+            .eq("store_id", profile.store_id)
+            .order("created_at", { ascending: false });
+
+        if (error) throw error;
+
+        if (!data || data.length === 0) {
+            list.textContent = "No subscription reminders at the moment.";
+            return;
+        }
+
+        list.innerHTML = "";
+
+        data.forEach(reminder => {
+            const item = document.createElement("div");
+
+            item.style.padding = "10px";
+            item.style.marginTop = "8px";
+            item.style.borderRadius = "8px";
+            item.style.background = "rgba(224,165,43,0.10)";
+
+            const heading = document.createElement("strong");
+            heading.textContent =
+                reminder.reminder_type === "1_day"
+                    ? "⚠️ Subscription expires tomorrow"
+                    : "📅 Subscription expires in 3 days";
+
+            const messageText = document.createElement("p");
+            messageText.textContent = reminder.message;
+
+            const date = document.createElement("small");
+            date.textContent =
+                "Received: " +
+                new Date(reminder.created_at).toLocaleString();
+
+            item.appendChild(heading);
+            item.appendChild(messageText);
+            item.appendChild(date);
+
+            if (!reminder.read_at) {
+                const markRead = document.createElement("button");
+                markRead.type = "button";
+                markRead.textContent = "Mark as read";
+
+                markRead.onclick = async () => {
+                    markRead.disabled = true;
+
+                    const { error: updateError } = await db
+                        .from("subscription_reminders")
+                        .update({ read_at: new Date().toISOString() })
+                        .eq("id", reminder.id)
+                        .eq("store_id", profile.store_id);
+
+                    if (updateError) {
+                        markRead.disabled = false;
+                        alert(updateError.message);
+                        return;
+                    }
+
+                    loadSubscriptionReminders();
+                };
+
+                item.appendChild(markRead);
+            } else {
+                const readLabel = document.createElement("small");
+                readLabel.textContent = "Read";
+                item.appendChild(readLabel);
+            }
+
+            list.appendChild(item);
+        });
+
+    } catch (error) {
+        console.error("Subscription reminders error:", error);
+        list.textContent =
+            "Unable to load reminders: " + error.message;
+    }
+}
+
+
+
+async function loadSubscriptionStatusIndicator() {
+    const area = document.getElementById("subscriptionStatusIndicator");
+
+    if (!area || !profile?.store_id) return;
+
+    if (!navigator.onLine || isOfflineSession) {
+        area.innerHTML = "<p>Connect to the internet to check subscription status.</p>";
+        return;
+    }
+
+    area.textContent = "Checking subscription status...";
+
+    try {
+        const { data, error } = await db
+            .from("store_subscriptions")
+            .select("status, trial_ends_at, current_period_end")
+            .eq("store_id", profile.store_id)
+            .maybeSingle();
+
+        if (error) throw error;
+
+        if (!data) {
+            area.textContent = "No subscription found.";
+            return;
+        }
+
+        const expiry = data.status === "trialing"
+            ? data.trial_ends_at
+            : data.current_period_end;
+
+        const expiryDate = expiry ? new Date(expiry) : null;
+        const now = Date.now();
+
+        let label = data.status.replace(/_/g, " ");
+        let background = "#64748b";
+        let color = "#ffffff";
+        let description = "Please check your subscription details.";
+
+        if (
+            data.status === "expired" ||
+            (expiryDate && !isNaN(expiryDate.getTime()) &&
+             expiryDate.getTime() <= now)
+        ) {
+            label = "Expired";
+            background = "#dc2626";
+            description = "Your subscription period has ended. Please renew.";
+        } else if (
+            expiryDate &&
+            !isNaN(expiryDate.getTime()) &&
+            expiryDate.getTime() - now <= 3 * 86400000 &&
+            expiryDate.getTime() > now
+        ) {
+            label = "Expiring Soon";
+            background = "#d97706";
+            description = "Your subscription is approaching its expiry date.";
+        } else if (data.status === "trialing") {
+            label = "Trialing";
+            background = "#2563eb";
+            description = "Your free trial is currently active.";
+        } else if (data.status === "active") {
+            label = "Active";
+            background = "#16a34a";
+            description = "Your paid subscription is active.";
+        }
+
+        const formattedExpiry = expiryDate &&
+            !isNaN(expiryDate.getTime())
+            ? expiryDate.toLocaleDateString("en-ZM", {
+                day: "numeric",
+                month: "long",
+                year: "numeric",
+                timeZone: "Africa/Lusaka"
+            })
+            : "Not available";
+
+        area.innerHTML = `
+            <div style="
+                padding:15px;
+                margin-bottom:15px;
+                border-radius:10px;
+                border:1px solid ${background};
+            ">
+                <h3>Subscription Status</h3>
+
+                <span style="
+                    display:inline-block;
+                    padding:7px 14px;
+                    border-radius:20px;
+                    background:${background};
+                    color:${color};
+                    font-weight:bold;
+                    text-transform:capitalize;
+                ">
+                    ${escapeHTML(label)}
+                </span>
+
+                <p>${escapeHTML(description)}</p>
+
+             <p>
+    <strong>Expiry date:</strong>
+    ${escapeHTML(formattedExpiry)}
+</p>
+
+${
+    label === "Expiring Soon" || label === "Expired"
+    ? `<button
+        type="button"
+        onclick="document.getElementById('subscriptionPlans').scrollIntoView({behavior:'smooth', block:'start'})">
+        Renew Subscription
+       </button>`
+    : ""
+}   
+                
+                </div>
+        `;
+
+    } catch (error) {
+        console.error("Subscription status error:", error);
+        area.textContent = "Unable to check subscription status.";
+    }
+}
+
+
+async function checkSubscriptionWarning() {
+    if (!profile?.store_id || profile.role !== "admin") return;
+    if (!navigator.onLine || isOfflineSession) return;
+
+    try {
+        const { data, error } = await db
+            .from("store_subscriptions")
+            .select("status, trial_ends_at, current_period_end")
+            .eq("store_id", profile.store_id)
+            .maybeSingle();
+
+        if (error) throw error;
+        if (!data) return;
+
+        const expiry = data.status === "trialing"
+            ? data.trial_ends_at
+            : data.current_period_end;
+
+        if (!expiry) return;
+
+        const remaining = new Date(expiry).getTime() - Date.now();
+        const threeDays = 3 * 24 * 60 * 60 * 1000;
+        const oneDay = 24 * 60 * 60 * 1000;
+
+        const dashboard = document.getElementById("dashboard");
+        if (!dashboard) return;
+
+        let notice = document.getElementById("smartposRenewalNotice");
+
+        if (!notice) {
+            notice = document.createElement("div");
+            notice.id = "smartposRenewalNotice";
+
+            const firstSection = dashboard.querySelector("section[data-page]");
+
+            if (firstSection?.parentNode) {
+                firstSection.parentNode.insertBefore(notice, firstSection);
+            } else {
+                dashboard.prepend(notice);
+            }
+        }
+
+        if (data.status === "expired" || remaining <= 0) {
+            notice.innerHTML = `
+                <div style="padding:15px;background:#fee2e2;
+                    border:1px solid #dc2626;border-radius:10px;">
+                    <h3>Subscription Expired</h3>
+                    <p>Your subscription has expired.
+                       Renew to restore access.</p>
+                    <button type="button"
+                        onclick="showPage('subscriptions')">
+                        Renew Subscription
+                    </button>
+                </div>
+            `;
+
+            alert("Your SmartPOS subscription has expired. Please renew to restore access.");
+            return;
+        }
+
+        if (remaining <= oneDay) {
+            notice.innerHTML = `
+                <div style="padding:15px;background:#fee2e2;
+                    border:1px solid #dc2626;border-radius:10px;">
+                    <h3>⚠️ Urgent Renewal Reminder</h3>
+                    <p>Your subscription expires within 24 hours.</p>
+                    <button type="button"
+                        onclick="showPage('subscriptions')">
+                        Renew Subscription
+                    </button>
+                </div>
+            `;
+        } else if (remaining <= threeDays) {
+            notice.innerHTML = `
+                <div style="padding:12px;background:#fef3c7;
+                    border:1px solid #d97706;border-radius:10px;">
+                    <strong>Subscription Renewal Reminder</strong>
+                    <p>Your subscription expires within 3 days.</p>
+                    <button type="button"
+                        onclick="showPage('subscriptions')">
+                        View Renewal Options
+                    </button>
+                </div>
+            `;
+        } else {
+            notice.remove();
+        }
+
+    } catch (error) {
+        console.error("Subscription warning error:", error);
+    }
+}
+
+
+function showExpiredSubscriptionPopup() {
+    const existing = document.getElementById("subscriptionExpiredPopup");
+
+    if (existing) existing.remove();
+
+    const overlay = document.createElement("div");
+    overlay.id = "subscriptionExpiredPopup";
+
+    overlay.style.cssText = `
+        position:fixed;
+        inset:0;
+        background:rgba(0,0,0,0.75);
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        z-index:99999;
+        padding:20px;
+    `;
+
+    const popup = document.createElement("div");
+
+    popup.style.cssText = `
+        background:var(--card-bg, #ffffff);
+        color:var(--text-color, #222222);
+        padding:25px;
+        border-radius:15px;
+        max-width:420px;
+        width:100%;
+        text-align:center;
+        box-shadow:0 10px 35px rgba(0,0,0,0.3);
+    `;
+
+    const heading = document.createElement("h2");
+    heading.textContent = "Subscription Expired";
+    heading.style.color = "#d32f2f";
+    heading.style.fontSize = "25px";
+    heading.style.fontWeight = "800";
+    heading.style.opacity = "1";
+
+    const description = document.createElement("p");
+    description.textContent =
+        "Your SmartPOS subscription has ended. Renew your package to restore access to your business dashboard and sales features.";
+
+    const renewButton = document.createElement("button");
+    renewButton.type = "button";
+    renewButton.textContent = "Renew Subscription";
+
+    renewButton.onclick = () => {
+        overlay.remove();
+        showPage("subscriptions");
+    };
+
+    popup.appendChild(heading);
+    popup.appendChild(description);
+    popup.appendChild(renewButton);
+    overlay.appendChild(popup);
+
+    document.body.appendChild(overlay);
+}
+
+function showLoginScreen() {
+    const loginScreen = document.getElementById("loginScreen");
+    const dashboard = document.getElementById("dashboard");
+
+    if (dashboard) {
+        dashboard.style.display = "none";
+    }
+
+    if (loginScreen) {
+        loginScreen.style.display = "block";
+    }
+
+    // Clear any open subscription popup.
+    const expiredPopup = document.getElementById(
+        "subscriptionExpiredPopup"
+    );
+
+    if (expiredPopup) {
+        expiredPopup.remove();
+    }
+
+    // Return the page to the top.
+    window.scrollTo(0, 0);
+}
+
+function applyRolePermissions() {
+    if (!profile || !profile.role) return;
+
+    const userRole = profile.role.toLowerCase();
+
+    document.querySelectorAll("[data-roles]").forEach(button => {
+        const allowedRoles = button.dataset.roles
+            .split(",")
+            .map(role => role.trim().toLowerCase());
+
+        // Hide business navigation while subscription is locked.
+        if (
+            subscriptionAccessLocked &&
+            button.dataset.page !== "subscriptions"
+        ) {
+            button.style.display = "none";
+            return;
+        }
+
+        button.style.display = allowedRoles.includes(userRole)
+            ? ""
+            : "none";
+    });
+}
+
 
 

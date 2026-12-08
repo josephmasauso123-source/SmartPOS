@@ -12,6 +12,8 @@
 
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  
     <style>
         * {
             box-sizing: border-box;
@@ -323,6 +325,137 @@ body[data-theme] .brand-name,
 body[data-theme] .nexora-footer strong {
     color: var(--accent);
       }
+
+
+      /* SMARTPOS DESKTOP SUPPORT */
+@media (min-width: 900px) {
+
+    main {
+        width: 100%;
+        max-width: 1400px;
+        margin: 0 auto;
+        padding: 24px;
+    }
+
+    header {
+        padding: 20px 28px;
+    }
+
+    nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    nav button {
+        flex: 0 0 auto;
+        min-height: 44px;
+    }
+
+    .card {
+        padding: 20px;
+    }
+
+    input,
+    select,
+    textarea,
+    button {
+        min-height: 44px;
+    }
+}
+
+/* TOUCHSCREEN SUPPORT */
+@media (pointer: coarse) {
+
+    button,
+    input,
+    select,
+    textarea {
+        min-height: 48px;
+    }
+
+    nav button {
+        padding: 12px 16px;
+    }
+}
+      /* SMARTPOS DESKTOP CHECKOUT */
+@media (min-width: 900px) {
+
+    section[data-page="sales"] {
+        display: grid;
+        grid-template-columns:
+            minmax(0, 1.2fr)
+            minmax(320px, 0.8fr);
+        gap: 20px;
+        align-items: start;
+    }
+
+    section[data-page="sales"] > h2,
+    section[data-page="sales"] > p {
+        grid-column: 1 / -1;
+    }
+
+    section[data-page="sales"] > #productListSale {
+        grid-column: 1;
+    }
+
+    section[data-page="sales"] > h3,
+    section[data-page="sales"] > #cartItems,
+    section[data-page="sales"] > .cart-summary,
+    section[data-page="sales"] > #checkoutForm {
+        grid-column: 2;
+    }
+
+    section[data-page="sales"] > .cart-summary {
+        position: sticky;
+        top: 15px;
+    }
+
+  }
+
+      /* SMARTPOS DESKTOP CHECKOUT FORM */
+@media (min-width: 900px) {
+
+    #checkoutForm {
+        background: var(--card-bg, transparent);
+        border: 1px solid var(--border-color, #30445d);
+        border-radius: 12px;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+    }
+
+    #checkoutForm label {
+        font-weight: 600;
+        margin-top: 5px;
+    }
+
+    #checkoutForm input,
+    #checkoutForm select {
+        width: 100%;
+        box-sizing: border-box;
+        min-height: 46px;
+        padding: 10px;
+        border-radius: 7px;
+    }
+
+    #checkoutForm button[type="submit"] {
+        width: 100%;
+        min-height: 52px;
+        font-size: 16px;
+        font-weight: bold;
+        margin-top: 12px;
+        cursor: pointer;
+    }
+
+    #cashPaymentFields,
+    #electronicPaymentFields,
+    #checkoutTpinFields {
+        width: 100%;
+    }
+      }
+      
     </style>
 </head>
 
@@ -566,6 +699,23 @@ body[data-theme] .nexora-footer strong {
 
 </section>
 
+<section data-page="devices" class="card" style="display:none;">
+    <h2>Device Management</h2>
+    <p>View and manage terminals registered to your business.</p>
+
+    <button type="button" onclick="loadMyDevices()">
+        Refresh Devices
+    </button>
+
+    <div id="deviceSummary"></div>
+
+    <div id="myDeviceList">
+        <p>Loading registered devices...</p>
+    </div>
+
+    <div id="deviceMessage"></div>
+</section>
+
 
             <!-- NAVIGATION -->
 
@@ -635,6 +785,36 @@ body[data-theme] .nexora-footer strong {
                      onclick="toggleThemeSelector()">
                   🎨 Themes
                 </button>
+
+                <button data-roles="admin"
+                      onclick="showPage('subscriptions')">
+                      Subscriptions
+                </button>
+
+                
+                <button
+                        id="nexoraAdminNavButton"
+                        style="display:none;"
+                        onclick="openNexoraAdmin()">
+                        Nexora Admin
+               </button>
+
+               <button type="button" onclick="testSubscriptionAccess()">
+                        Test Subscription Access
+               </button>
+
+               <button type="button" onclick="validateAndCacheSubscription()">
+                        Validate & Save Subscription
+               </button>
+
+               <button type="button" onclick="testOfflineSubscription()">
+                       Test Offline Subscription
+               </button>
+
+               <button data-roles="admin" onclick="showPage('devices')">
+                       Devices
+               </button>
+              
             </nav>
            <div id="themeSelector" class="card" style="display:none;">
     <h3>🎨 Choose Your SmartPOS Theme</h3>
@@ -673,7 +853,20 @@ body[data-theme] .nexora-footer strong {
                 <h2>Store Overview</h2>
 
                 <p>Welcome to your SmartPOS management dashboard.</p>
+                
+                <div id="subscriptionReminderPanel"
+                  data-roles="admin"
+                  style="display:none; margin:15px 0; padding:15px;
+                  border:1px solid #e0a52b; border-radius:10px;">
 
+                <h3>Subscription Notifications</h3>
+
+               <div id="subscriptionReminderList">
+                    Loading notifications...
+               </div>
+
+                </div>
+              
                 <button onclick="showPage('products')">
                     Manage Products
                 </button>
@@ -810,10 +1003,16 @@ body[data-theme] .nexora-footer strong {
 
                 <h2>New Sale</h2>
 
-                <p>Select products to add them to the cart.</p>
+              <p>Select products to add them to the cart.</p>
 
-                <div id="productListSale"></div>
+<input
+    type="search"
+    id="saleProductSearch"
+    placeholder="Search products by name or SKU..."
+    autocomplete="off"
+>
 
+<div id="productListSale"></div>
                 <h3>Cart</h3>
 
                 <div id="cartItems"></div>
@@ -1142,18 +1341,49 @@ body[data-theme] .nexora-footer strong {
 
             <section data-page="reports" class="card" style="display:none;">
 
-                <h2>Daily Sales Report</h2>
+    <h2>Daily Sales Report</h2>
 
-                <p>Today's business performance.</p>
+    <p>Today's business performance.</p>
 
-                <button onclick="loadDailyReport()">
-                    Refresh Report
-                </button>
+    <button onclick="loadDailyReport()">
+        Refresh Report
+    </button>
 
-                <div id="dailyReport"></div>
+    <div id="dailyReport"></div>
+
+    <hr>
+
+    <button onclick="toggleAnalytics()">
+        Open Analytics
+    </button>
+
+    <div id="analyticsPanel" style="display:none;">
+
+        <h2>Store Analytics</h2>
+
+        <label for="analyticsRange">Analytics Period</label>
+
+        <select id="analyticsRange" onchange="loadAnalytics()">
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="monthly">Monthly</option>
+        </select>
+
+        <div class="card">
+            <h3>Sales Trend</h3>
+            <canvas id="salesTrendChart"></canvas>
+        </div>
+
+        <div class="card">
+            <h3>Payment Distribution</h3>
+            <canvas id="paymentDistributionChart"></canvas>
+        </div>
+
+        <div id="analyticsStatus"></div>
+
+    </div>
 
             </section>
-
 
             <!-- LOW STOCK -->
 
@@ -1294,6 +1524,86 @@ body[data-theme] .nexora-footer strong {
     </button>
 
     <div id="vatSettingsMessage"></div>
+
+</section>
+
+<section data-page="subscriptions" class="card" style="display:none;">
+
+    <h2>SmartPOS Subscription</h2>
+
+    <p>Manage your business subscription and choose a package.</p>
+
+  <div id="subscriptionStatusIndicator">
+    <p>Checking subscription status...</p>
+</div>
+
+<div id="currentSubscription">
+    <p>Loading your subscription...</p>
+</div>
+
+    <hr>
+
+    <h3>Available Packages</h3>
+
+    <div id="subscriptionPlans">
+        <p>Loading subscription packages...</p>
+    </div>
+
+    <div id="subscriptionMessage"></div>
+
+    <hr>
+
+<h3>My Subscription Payments</h3>
+
+<button type="button" onclick="loadSubscriptionPaymentHistory()">
+    Refresh Payment History
+</button>
+
+<div id="subscriptionPaymentHistory">
+    <p>Your subscription payment history will appear here.</p>
+</div>
+  
+</section>
+
+     
+<section
+    data-page="nexora_admin"
+    class="card"
+    style="display:none;">
+
+    <h2>Nexora Administration</h2>
+
+    <p>Manage SmartPOS business subscriptions and payments.</p>
+
+    <button type="button" onclick="loadNexoraPayments()">
+        Refresh Payment Requests
+    </button>
+    <button type="button" onclick="loadNexoraPayments()">
+    Refresh Payment Requests
+</button>
+
+<button
+    type="button"
+    onclick="runSubscriptionExpiry()">
+    Check Expired Subscriptions
+</button>
+
+<div id="subscriptionExpiryMessage"></div>
+
+<div id="nexoraPaymentSummary"></div>
+
+  
+    <div id="nexoraPaymentSummary"></div>
+
+    <hr>
+
+    <h3>Subscription Payment Requests</h3>
+
+    <div id="nexoraPaymentList">
+        <p>Loading payment requests...</p>
+    </div>
+
+    <div id="nexoraAdminMessage"></div>
 
 </section>
 
