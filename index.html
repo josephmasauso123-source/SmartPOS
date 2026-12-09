@@ -777,7 +777,8 @@ body[data-theme] .nexora-footer strong {
                 </button>
 
                 <button data-roles="admin"
-                     onclick="showPage('settings')">
+                     onclick="showPage('settings');
+                             loadBusinessProfile();">
                      Settings
                 </button>
 
@@ -1490,6 +1491,68 @@ body[data-theme] .nexora-footer strong {
 
     <h2>Business Settings</h2>
 
+    
+<div class="card" id="businessProfileCard">
+
+    <h3>Business Profile & Branding</h3>
+
+    <p>Manage the business information displayed on your receipts.</p>
+
+    <label>Business / Brand Name</label>
+    <input
+        id="businessBrandName"
+        type="text"
+        placeholder="Enter your business name"
+    >
+
+    <label>Business Phone</label>
+    <input
+        id="businessPhone"
+        type="tel"
+        placeholder="Business phone number"
+    >
+
+    <label>Business Email</label>
+    <input
+        id="businessEmail"
+        type="email"
+        placeholder="Business email address"
+    >
+
+    <label>Physical Business Address</label>
+    <textarea
+        id="businessAddress"
+        placeholder="Enter business location or address"
+    ></textarea>
+
+    <label>TPIN (Optional)</label>
+    <input
+        id="businessTaxNumber"
+        type="text"
+        placeholder="Enter business TPIN"
+    >
+
+    <label>Business Logo</label>
+    <input
+        id="businessLogoFile"
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+    >
+
+    <div id="businessLogoPreview"></div>
+
+    <button
+        type="button"
+        id="saveBusinessProfileButton"
+    >
+        Save Business Profile
+    </button>
+
+    <div id="businessProfileMessage"></div>
+
+</div>
+
+  
     <h3>Tax & VAT Configuration</h3>
 
     <label>Is your business VAT registered?</label>

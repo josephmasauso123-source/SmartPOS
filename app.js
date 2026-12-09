@@ -4786,6 +4786,8 @@ async function loadBranches() {
             </option>
         `).join("");
 }
+
+
 async function loadEmployees() {
     const area = $("employeeList");
     if (!area) return;
@@ -4796,7 +4798,8 @@ async function loadEmployees() {
 
     if (error) {
         area.innerHTML = "<p>Unable to load employees.</p>";
-        return message(error.message, true);
+        message(error.message, true);
+        return;
     }
 
     if (!data || !data.length) {
@@ -4814,6 +4817,7 @@ async function loadEmployees() {
     `).join("");
 }
 
+
 const employeeForm = $("employeeForm");
 
 if (employeeForm) {
@@ -4828,51 +4832,93 @@ if (employeeForm) {
         const branchId = $("employeeBranchId")?.value;
 
         if (
-            !email || !password || password.length < 8 ||
-            !fullName || !username || !role || !branchId
+            !email ||
+            !password ||
+            password.length < 8 ||
+            !fullName ||
+            !username ||
+            !role ||
+            !branchId
         ) {
-            return message(
+            message(
                 "Complete all fields. Password must be at least 8 characters.",
                 true
             );
+            return;
         }
 
         const submitButton = employeeForm.querySelector(
             'button[type="submit"]'
         );
 
+        if (!submitButton) {
+            message("Employee submit button was not found.", true);
+            return;
+        }
+
         submitButton.disabled = true;
         submitButton.textContent = "Creating employee...";
 
         try {
-            
-const { data: sessionData, error: sessionError } =
-    await db.auth.getSession();
+            const {
+                data: sessionData,
+                error: sessionError
+            } = await db.auth.getSession();
 
-if (sessionError || !sessionData.session?.access_token) {
-    throw new Error("Your login session has expired. Please log in again.");
-}
+            const accessToken =
+                sessionData?.session?.access_token;
 
-const { data, error } = await db.functions.invoke(
-    "smartpos-create-employee-v2",
-    {
-        body: {
-            email,
-            password,
-            full_name: fullName,
-            username,
-            role,
-            branch_id: branchId
-        },
-        headers: {
-            Authorization: `Bearer ${sessionData.session.access_token}`
-        }
-    }
-);
+            if (sessionError || !accessToken) {
+                throw new Error(
+                    "Your login session has expired. Please log in again."
+                );
+            }
 
-            if (error) throw error;
+            const { data, error } = await db.functions.invoke(
+                "smartpos-add-employee",
+                {
+                    body: {
+                        email,
+                        password,
+                        full_name: fullName,
+                        username,
+                        role,
+                        branch_id: branchId
+                    },
+                    headers: {
+                        Authorization: "Bearer " + accessToken
+                    }
+                }
+            );
 
-            if (!data?.success) {
+            if (error) {
+                let errorMessage = error.message;
+
+                if (error.context) {
+                    try {
+                        const response = error.context.clone();
+                        const responseText = await response.text();
+
+                        if (responseText) {
+                            try {
+                                const details = JSON.parse(responseText);
+                                errorMessage =
+                                    details.error ||
+                                    details.message ||
+                                    responseText;
+                            } catch (ignored) {
+                                errorMessage = responseText;
+                            }
+                        }
+                    } catch (ignored) {
+                        console.log("Could not read server error.");
+                    }
+                }
+
+                throw new Error(errorMessage);
+            }
+
+            if (!data || data.success !== true) {
                 throw new Error(
                     data?.error || "Employee creation failed."
                 );
@@ -4884,60 +4930,24 @@ const { data, error } = await db.functions.invoke(
 
             await loadEmployees();
             await loadBranches();
-          } catch (error) {
-    console.error("Employee creation error:", error);
 
-    let errorMessage = error.message;
-
-    if (error.context) {
-        try {
-            const details = await error.context.json();
-            errorMessage =
-                details.error ||
-                details.message ||
-                errorMessage;
-         
         } catch (error) {
             console.error("Employee creation error:", error);
 
-            let errorMessage = error.message || "Unable to create employee.";
+            message(
+                error.message || "Unable to create employee.",
+                true
+            );
 
-            if (error.context) {
-                try {
-                    const response = error.context.clone();
-                    const rawDetails = await response.text();
-
-                    try {
-                        const details = JSON.parse(rawDetails);
-                        errorMessage =
-                            details.error ||
-                            details.message ||
-                            rawDetails ||
-                            errorMessage;
-                    } catch (ignored) {
-                        if (rawDetails) errorMessage = rawDetails;
-                    }
-                } catch (ignored) {
-                    console.log("Could not read server error details.");
-                }
-            }
-
-            message(errorMessage, true);
-        }
-
-    }
-
-    message(
-        errorMessage || "Unable to create employee.",
-        true
-    );
-        }
-finally {
+        } finally {
             submitButton.disabled = false;
             submitButton.textContent = "Add Employee";
         }
     });
 }
+
+                            
+  
 
 
 async function loadInactiveProducts() {
@@ -6067,78 +6077,27 @@ async function validateAndCacheSubscription() {
 }
 
 
-// Request and securely cache a signed offline entitlement.
-async function issueOfflineEntitlement() {
-    console.log("ENTITLEMENT DIAGNOSTIC:", {
-        online: navigator.onLine,
-        offlineSession: isOfflineSession,
-        profileExists: !!profile,
-        role: profile?.role,
-        storeId: profile?.store_id,
-        branchId: profile?.branch_id
-    });
 
+async function issueOfflineEntitlement() {
     if (!navigator.onLine || isOfflineSession) {
-        console.log("ENTITLEMENT SKIPPED: Offline or no internet.");
         return null;
     }
 
     if (!profile || !["admin", "manager"].includes(profile.role)) {
-        console.log("ENTITLEMENT SKIPPED: Profile or role restriction.");
         return null;
     }
+
+    const device = await ensureSmartPOSDevice();
 
     if (
-        !profile ||
-        !["admin", "manager"].includes(profile.role)
+        !device ||
+        !device.device_id ||
+        !device.device_token
     ) {
-        return null;
+        throw new Error(
+            "Registered terminal credentials are unavailable."
+        );
     }
-
-    // Reuse the terminal's existing registered credentials.
-    const device = await ensureSmartPOSDevice();
-
-    console.log("ENTITLEMENT DEVICE CHECK:", {
-    device_id: device.device_id,
-    store_id: profile.store_id,
-    branch_id: profile.branch_id
-});
-  
-    console.log("ENTITLEMENT DEVICE CHECK:", {
-    device_id: device.device_id,
-    store_id: profile.store_id,
-    branch_id: profile.branch_id
-});
-    const { data, error } = await db.rpc(
-        "smartpos_issue_offline_entitlement",
-        {
-            p_device_id: device.device_id,
-            p_device_token: device.device_token
-        }
-    );
-
-    if (error) {
-    console.error("OFFLINE ENTITLEMENT RPC ERROR:", {
-        message: error.message,
-        details: error.details,
-        hint: error.hint,
-        code: error.code
-    });
-
-    throw new Error(
-        "Offline entitlement RPC failed: " +
-        error.message +
-        (error.details ? " | " + error.details : "")
-    );
-    }} 
-async function issueOfflineEntitlement() {
-    if (!navigator.onLine || isOfflineSession) return null;
-
-    if (!profile || !["admin", "manager"].includes(profile.role)) {
-        return null;
-    }
-
-    const device = await ensureSmartPOSDevice();
 
     console.log("ENTITLEMENT DEVICE CHECK:", {
         device_id: device.device_id,
@@ -6159,11 +6118,13 @@ async function issueOfflineEntitlement() {
         console.error("OFFLINE ENTITLEMENT RPC ERROR:", {
             message: error.message,
             code: error.code,
-            details: error.details
+            details: error.details,
+            hint: error.hint
         });
 
         throw new Error(
-            "Offline entitlement RPC failed: " + error.message
+            "Offline entitlement RPC failed: " +
+            error.message
         );
     }
 
@@ -6185,7 +6146,9 @@ async function issueOfflineEntitlement() {
     try {
         payloadData = JSON.parse(data.payload);
     } catch (error) {
-        throw new Error("The offline entitlement payload is invalid.");
+        throw new Error(
+            "The offline entitlement payload is invalid."
+        );
     }
 
     if (
@@ -6219,6 +6182,7 @@ async function issueOfflineEntitlement() {
 
     return entitlement;
 }
+
 
 
 async function testOfflineSubscription() {
@@ -6816,6 +6780,224 @@ function applyRolePermissions() {
             ? ""
             : "none";
     });
+}
+
+
+/* =========================================
+   SMARTPOS BUSINESS PROFILE
+========================================= */
+
+async function loadBusinessProfile() {
+    const messageBox = document.getElementById(
+        "businessProfileMessage"
+    );
+
+    if (!profile || profile.role !== "admin") return;
+
+    try {
+        if (messageBox) {
+            messageBox.textContent = "Loading business profile...";
+        }
+
+        const { data, error } = await db.rpc(
+            "smartpos_get_business_profile"
+        );
+
+        if (error) throw error;
+
+        if (!data) throw new Error("Business profile not found.");
+
+        document.getElementById("businessBrandName").value =
+            data.brand_name || data.store_name || "";
+
+        document.getElementById("businessPhone").value =
+            data.phone || "";
+
+        document.getElementById("businessEmail").value =
+            data.email || "";
+
+        document.getElementById("businessAddress").value =
+            data.address || "";
+
+        document.getElementById("businessTaxNumber").value =
+            data.tax_number || "";
+             await displayBusinessLogo(data.logo_url);
+        if (messageBox) {
+            messageBox.textContent = "Business profile loaded.";
+        }
+
+    } catch (error) {
+        console.error("Business profile loading error:", error);
+
+        if (messageBox) {
+            messageBox.textContent =
+                error.message || "Could not load business profile.";
+        }
+    }
+}
+
+
+async function saveBusinessProfile() {
+    const messageBox = document.getElementById(
+        "businessProfileMessage"
+    );
+
+    if (!profile || profile.role !== "admin") {
+        if (messageBox) {
+            messageBox.textContent = "Admin access required.";
+        }
+        return;
+    }
+
+    try {
+        const button = document.getElementById(
+            "saveBusinessProfileButton"
+        );
+
+        if (button) {
+            button.disabled = true;
+            button.textContent = "Saving...";
+        }
+
+        const { error } = await db.rpc(
+            "smartpos_update_business_profile",
+            {
+                p_brand_name:
+                    document.getElementById("businessBrandName").value.trim(),
+
+                p_phone:
+                    document.getElementById("businessPhone").value.trim(),
+
+                p_email:
+                    document.getElementById("businessEmail").value.trim(),
+
+                p_address:
+                    document.getElementById("businessAddress").value.trim(),
+
+                p_tax_number:
+                    document.getElementById("businessTaxNumber").value.trim(),
+
+                p_logo_url: await uploadBusinessLogo(
+                    document.getElementById("businessLogoFile").files[0]
+)
+            }
+        );
+
+        if (error) throw error;
+
+        if (messageBox) {
+            messageBox.textContent =
+                "Business profile saved successfully.";
+        }
+
+    } catch (error) {
+        console.error("Business profile saving error:", error);
+
+        if (messageBox) {
+            messageBox.textContent =
+                error.message || "Could not save business profile.";
+        }
+
+    } finally {
+        const button = document.getElementById(
+            "saveBusinessProfileButton"
+        );
+
+        if (button) {
+            button.disabled = false;
+            button.textContent = "Save Business Profile";
+        }
+    }
+}
+
+(function connectBusinessProfileButton() {
+    const saveButton = document.getElementById(
+        "saveBusinessProfileButton"
+    );
+
+    if (saveButton && !saveButton.dataset.connected) {
+        saveButton.addEventListener("click", saveBusinessProfile);
+        saveButton.dataset.connected = "true";
+    }
+})();
+
+async function uploadBusinessLogo(file) {
+    if (!file) return null;
+
+    if (!profile || !profile.store_id) {
+        throw new Error("Store information is unavailable.");
+    }
+
+    const allowedTypes = [
+        "image/png",
+        "image/jpeg",
+        "image/webp"
+    ];
+
+    if (!allowedTypes.includes(file.type)) {
+        throw new Error("Please select a PNG, JPG or WebP logo.");
+    }
+
+    if (file.size > 2 * 1024 * 1024) {
+        throw new Error("Logo must not exceed 2 MB.");
+    }
+
+    const extension = file.type === "image/png"
+        ? "png"
+        : file.type === "image/webp"
+            ? "webp"
+            : "jpg";
+
+    const filePath =
+        `${profile.store_id}/logo_${Date.now()}.${extension}`;
+
+    const { data, error } = await db.storage
+        .from("business-logos")
+        .upload(filePath, file, {
+            contentType: file.type,
+            upsert: false
+        });
+
+    if (error) throw error;
+
+    return data.path;
+}
+
+
+async function displayBusinessLogo(logoPath) {
+    const preview = document.getElementById(
+        "businessLogoPreview"
+    );
+
+    if (!preview) return;
+
+    preview.innerHTML = "";
+
+    if (!logoPath) {
+        preview.textContent = "No business logo uploaded.";
+        return;
+    }
+
+    try {
+        const { data, error } = await db.storage
+            .from("business-logos")
+            .createSignedUrl(logoPath, 3600);
+
+        if (error) throw error;
+
+        const img = document.createElement("img");
+        img.src = data.signedUrl;
+        img.alt = "Business logo";
+        img.style.maxWidth = "150px";
+        img.style.maxHeight = "150px";
+        img.style.objectFit = "contain";
+
+        preview.appendChild(img);
+
+    } catch (error) {
+        console.error("Logo display error:", error);
+        preview.textContent = "Could not display business logo.";
+    }
 }
 
 
